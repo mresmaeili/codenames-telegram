@@ -19,3 +19,5 @@ The client is a Vite React + TypeScript app with Tailwind CSS v4.
 - `npm install`
 - `npm run dev`
 - `npm run build`
+
+Live at https://app.radwebstudio.ir/
