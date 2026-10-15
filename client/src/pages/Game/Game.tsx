@@ -31,7 +31,7 @@ import {
   setGameRefreshing,
 } from "@/state/appActions";
 import { getSocketClient } from "@/socket/client";
-import { playActionSound } from "@/lib/sound";
+import { playActionSound, playMemeScenarioSound } from "@/lib/sound";
 import { hintSpeakerAsset } from "@/lib/hintSpeakerAssets";
 import {
   avatarUrlForPlayer,
@@ -560,6 +560,31 @@ export function GamePage({
     ({ cardId, playerId, selected }) => {
       const cardIndex = Number.parseInt(cardId, 10);
       if (!Number.isInteger(cardIndex)) return;
+      const selectedCard = state.game?.board[cardIndex];
+      if (selected && selectedCard && state.game?.theme === "meme") {
+        if (selectedCard.color === "neutral") {
+          playMemeScenarioSound(
+            "neutral-card-selection",
+            state.game.theme,
+            state.game.currentTurn,
+          );
+        } else if (selectedCard.color === "assassin") {
+          playMemeScenarioSound(
+            "assassin-card-selection",
+            state.game.theme,
+            state.game.currentTurn,
+          );
+        } else if (
+          (selectedCard.color === "red" || selectedCard.color === "blue") &&
+          selectedCard.color !== state.game.currentTurn
+        ) {
+          playMemeScenarioSound(
+            "opponent-card-selection",
+            state.game.theme,
+            state.game.currentTurn,
+          );
+        }
+      }
       setState((current) => ({
         ...current,
         game: current.game
@@ -667,9 +692,6 @@ export function GamePage({
 
   useEffect(() => {
     if (!state.game) return;
-    const guesses = (state.game?.rounds ?? []).flatMap(
-      (round) => round.guesses,
-    );
     const latestRound = state.game.rounds?.[state.game.rounds.length - 1];
     const latestGuess = latestRound?.guesses[latestRound.guesses.length - 1];
     if (lastWrongGuessIdRef.current === null) {
@@ -678,15 +700,23 @@ export function GamePage({
         : "";
       return;
     }
-    if (!latestGuess || latestGuess.playerId !== viewerPlayer?.userId) return;
+    if (!latestGuess) return;
 
     const guessId = `${latestGuess.revealedAt}-${latestGuess.cardIndex}-${latestGuess.playerId}`;
     if (guessId === lastWrongGuessIdRef.current) return;
     lastWrongGuessIdRef.current = guessId;
 
-    if (latestGuess.correct) return;
+    if (latestGuess.correct) {
+      playMemeScenarioSound(
+        "correct-guess",
+        state.game.theme,
+        latestRound.team,
+      );
+      return;
+    }
 
     const cardColor = state.game.board[latestGuess.cardIndex]?.color;
+    if (latestGuess.playerId !== viewerPlayer?.userId) return;
     const isOpponentCard =
       (cardColor === "red" || cardColor === "blue") &&
       cardColor !== latestRound?.team;
@@ -698,7 +728,9 @@ export function GamePage({
           : "gray",
     );
     setWrongCardIndex(latestGuess.cardIndex);
-    playActionSound("lose", state.game.theme);
+    if (state.game.theme !== "meme") {
+      playActionSound("lose", state.game.theme);
+    }
     if (wrongGuessTimeoutRef.current !== null) {
       window.clearTimeout(wrongGuessTimeoutRef.current);
     }
@@ -998,11 +1030,21 @@ export function GamePage({
   useEffect(() => {
     const status = state.game?.status ?? null;
     if (status === "finished" && lastGameStatusRef.current !== "finished") {
+      if (state.game?.theme === "meme" && state.game.winningTeam) {
+        playMemeScenarioSound("win", state.game.theme, state.game.winningTeam);
+        lastGameStatusRef.current = status;
+        return;
+      }
       const hasWon = viewerPlayer?.team === state.game?.winningTeam;
       playActionSound(hasWon ? "win" : "lose", state.game?.theme ?? "classic");
     }
     lastGameStatusRef.current = status;
-  }, [state.game?.status, state.game?.winningTeam, viewerPlayer?.team]);
+  }, [
+    state.game?.status,
+    state.game?.winningTeam,
+    state.game?.theme,
+    viewerPlayer?.team,
+  ]);
 
   const [hintOverlay, setHintOverlay] = useState<HintEntry | null>(null);
   const [hintOverlayReady, setHintOverlayReady] = useState(false);

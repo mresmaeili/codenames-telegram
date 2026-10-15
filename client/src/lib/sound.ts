@@ -1,4 +1,14 @@
 import type { GameTheme } from "@/../shared/src/types/theme";
+import memeBlueCorrectGuess from "@/assets/themes/meme/blue/audio/meme-blue-correct-guess.mp3";
+import memeBlueNeutralSelection from "@/assets/themes/meme/blue/audio/meme-blue-neutral-card-selection.mp3";
+import memeBlueAssassinSelection from "@/assets/themes/meme/blue/audio/meme-blue-assassin-card-selection.mp3";
+import memeBlueOpponentSelection from "@/assets/themes/meme/blue/audio/meme-blue-opponent-card-selection.mp3";
+import memeBlueWin from "@/assets/themes/meme/blue/audio/meme-blue-win.mp3";
+import memeRedCorrectGuess from "@/assets/themes/meme/red/audio/meme-red-correct-guess.mp3";
+import memeRedNeutralSelection from "@/assets/themes/meme/red/audio/meme-red-neutral-card-selection.mp3";
+import memeRedAssassinSelection from "@/assets/themes/meme/red/audio/meme-red-assassin-card-selection.mp3";
+import memeRedOpponentSelection from "@/assets/themes/meme/red/audio/meme-red-opponent-card-selection.mp3";
+import memeRedWin from "@/assets/themes/meme/red/audio/meme-red-win.mp3";
 
 const SOUND_ENABLED_KEY = "codenames.soundEnabled";
 
@@ -47,6 +57,59 @@ export type GameplaySound =
   | "lose";
 
 type SoundTheme = GameTheme;
+
+export type MemeScenarioSound =
+  | "correct-guess"
+  | "neutral-card-selection"
+  | "assassin-card-selection"
+  | "opponent-card-selection"
+  | "win";
+
+const MEME_SCENARIO_AUDIO: Record<
+  "blue" | "red",
+  Partial<Record<MemeScenarioSound, string>>
+> = {
+  blue: {
+    "correct-guess": memeBlueCorrectGuess,
+    "neutral-card-selection": memeBlueNeutralSelection,
+    "assassin-card-selection": memeBlueAssassinSelection,
+    "opponent-card-selection": memeBlueOpponentSelection,
+    win: memeBlueWin,
+  },
+  red: {
+    "correct-guess": memeRedCorrectGuess,
+    "neutral-card-selection": memeRedNeutralSelection,
+    "assassin-card-selection": memeRedAssassinSelection,
+    "opponent-card-selection": memeRedOpponentSelection,
+    win: memeRedWin,
+  },
+};
+
+const memeScenarioAudioPlayers = new Map<string, HTMLAudioElement>();
+
+export function playMemeScenarioSound(
+  kind: MemeScenarioSound,
+  theme: SoundTheme = "classic",
+  team: "blue" | "red" = "blue",
+): void {
+  if (!isSoundEnabled() || theme !== "meme" || typeof window === "undefined") {
+    return;
+  }
+
+  const source = MEME_SCENARIO_AUDIO[team][kind];
+  if (!source) return;
+
+  const playerKey = `${team}:${kind}`;
+  let player = memeScenarioAudioPlayers.get(playerKey);
+  if (!player) {
+    player = new Audio(source);
+    player.preload = "auto";
+    memeScenarioAudioPlayers.set(playerKey, player);
+  }
+
+  player.currentTime = 0;
+  void player.play().catch(() => undefined);
+}
 
 const CLASSIC_SOUND_SEQUENCES: Record<
   GameplaySound,
