@@ -3,7 +3,7 @@
 # Assumptions:
 # - Run from project root (contains client/ and server/)
 # - User will pull updates manually before running this script
-# - Nginx, Cloudflare Tunnel, and system packages are managed outside this script
+# - Nginx, SSL/Certbot, and system packages are managed outside this script
 # - PM2 process name for backend is `codenames-server`
 
 set -euo pipefail
@@ -35,7 +35,7 @@ on_error() {
 }
 trap on_error ERR
 
-# Ensure script is run from the project root that contains client/ and server/
+# 1. Ensure script is run from the project root that contains client/ and server/
 info "Verifying project root..."
 if [[ ! -d "client" || ! -d "server" ]]; then
   error "This script must be run from the project root containing 'client/' and 'server/'."
@@ -72,15 +72,17 @@ fi
 # 3. Load environment variables from .env (production deployment)
 if [[ -f ".env" ]]; then
   info "Loading environment variables from .env..."
-  # Use grep + export to safely load .env without bash syntax errors
   set -a
   # shellcheck disable=SC1091
-  eval "$(grep -v '^\s*#' .env | grep -v '^\s*$' | sed 's/^/export /')"
+  source ".env"
   set +a
   success "Environment variables loaded."
 else
   info "No .env file found; using system environment variables."
 fi
+
+# Prevent tsc/vite OOM stalls on 1 GB RAM VMs
+export NODE_OPTIONS="${NODE_OPTIONS:---max-old-space-size=512}"
 
 # 4. Build the frontend
 info "Building frontend..."
@@ -91,16 +93,16 @@ info "Cleaning client build artifacts..."
 rm -rf dist tsconfig.tsbuildinfo
 
 info "Running frontend build with environment variables..."
-VITE_APP_NAME="${VITE_APP_NAME:-Codenames Telegram Mini App}" \
-VITE_API_BASE_URL="${VITE_API_BASE_URL:-https://codenames.example.com}" \
-VITE_SOCKET_URL="${VITE_SOCKET_URL:-https://codenames.example.com}" \
+VITE_APP_NAME="${VITE_APP_NAME:-Words}" \
+VITE_API_BASE_URL="${VITE_API_BASE_URL:-https://words.is-a.bot}" \
+VITE_SOCKET_URL="${VITE_SOCKET_URL:-https://words.is-a.bot}" \
 VITE_TELEGRAM_BOT_USERNAME="${VITE_TELEGRAM_BOT_USERNAME:-baziekalamat_bot}" \
 npm run typecheck
 
 info "TypeScript check completed. Bundling frontend with Vite..."
-VITE_APP_NAME="${VITE_APP_NAME:-Codenames Telegram Mini App}" \
-VITE_API_BASE_URL="${VITE_API_BASE_URL:-https://codenames.example.com}" \
-VITE_SOCKET_URL="${VITE_SOCKET_URL:-https://codenames.example.com}" \
+VITE_APP_NAME="${VITE_APP_NAME:-Words}" \
+VITE_API_BASE_URL="${VITE_API_BASE_URL:-https://words.is-a.bot}" \
+VITE_SOCKET_URL="${VITE_SOCKET_URL:-https://words.is-a.bot}" \
 VITE_TELEGRAM_BOT_USERNAME="${VITE_TELEGRAM_BOT_USERNAME:-baziekalamat_bot}" \
 npx vite build
 
@@ -152,16 +154,16 @@ fi
 # 8. Restart only the backend with PM2 (verify pm2 exists and process state)
 info "Ensuring PM2 is available on the system..."
 if ! command -v pm2 >/dev/null 2>&1; then
-  error "pm2 is not installed or not on PATH. Install PM2 and ensure it's available.";
-  exit 4;
+  error "pm2 is not installed or not on PATH. Install PM2 and ensure it's available."
+  exit 4
 fi
 
 info "Checking if PM2 process 'codenames-server' is already registered..."
 if pm2 describe codenames-server >/dev/null 2>&1; then
   info "PM2 process found; restarting 'codenames-server'..."
   if ! pm2 restart codenames-server --update-env; then
-    error "Failed to restart 'codenames-server' via pm2.";
-    exit 5;
+    error "Failed to restart 'codenames-server' via pm2."
+    exit 5
   fi
   success "PM2 process 'codenames-server' restarted."
 else
@@ -172,8 +174,8 @@ else
   if [[ "${HAS_START_SCRIPT}" == "true" ]]; then
     info "Using 'npm run start' under PM2 to launch the process."
     if ! pm2 start npm --name codenames-server -- run start; then
-      error "Failed to start 'codenames-server' via 'pm2 start npm -- run start'.";
-      exit 6;
+      error "Failed to start 'codenames-server' via 'pm2 start npm -- run start'."
+      exit 6
     fi
     success "PM2 started 'codenames-server' via npm start."
   else
@@ -181,13 +183,13 @@ else
     if [[ -f "dist/server/src/server.js" ]]; then
       info "Found built server file; starting via PM2: 'dist/server/src/server.js'"
       if ! pm2 start dist/server/src/server.js --name codenames-server; then
-        error "Failed to start 'codenames-server' via PM2 using the built server file.";
-        exit 7;
+        error "Failed to start 'codenames-server' via PM2 using the built server file."
+        exit 7
       fi
       success "PM2 started 'codenames-server' using built server file."
     else
-      error "No 'start' script in package.json and built server file not found. Please start 'codenames-server' manually or add a start script.";
-      exit 8;
+      error "No 'start' script in package.json and built server file not found. Please start 'codenames-server' manually or add a start script."
+      exit 8
     fi
   fi
 fi
@@ -214,7 +216,6 @@ while true; do
   if [[ ${ELAPSED} -ge ${TIMEOUT} ]]; then
     error "Backend did not become healthy within ${TIMEOUT}s (checked ${HEALTH_URL})."
     info "Printing last PM2 logs for 'codenames-server' to help diagnose the issue..."
-    # Print recent PM2 logs to aid debugging
     if command -v pm2 >/dev/null 2>&1; then
       pm2 logs codenames-server --lines 200 || true
     else
@@ -231,16 +232,16 @@ info "Backend startup elapsed time: ${TOTAL_ELAPSED}s"
 # 10. Test Nginx configuration
 info "Testing Nginx configuration (sudo nginx -t)..."
 if ! sudo nginx -t; then
-  error "Nginx configuration test failed.";
-  exit 6;
+  error "Nginx configuration test failed."
+  exit 6
 fi
 success "Nginx configuration test passed."
 
 # 11. Reload Nginx
 info "Reloading Nginx (sudo systemctl reload nginx)..."
 if ! sudo systemctl reload nginx; then
-  error "Failed to reload Nginx.";
-  exit 7;
+  error "Failed to reload Nginx."
+  exit 7
 fi
 success "Nginx reloaded successfully."
 
@@ -249,8 +250,9 @@ echo
 success "Deployment completed successfully."
 echo -e "${YELLOW}Summary:${NO_COLOR}"
 echo "- Frontend deployed: ${TARGET_DIR}"
-echo "  - VITE_API_BASE_URL: ${VITE_API_BASE_URL:-https://codenames.example.com}"
-echo "  - VITE_SOCKET_URL: ${VITE_SOCKET_URL:-https://codenames.example.com}"
+echo "  - VITE_APP_NAME: ${VITE_APP_NAME:-Words}"
+echo "  - VITE_API_BASE_URL: ${VITE_API_BASE_URL:-https://words.is-a.bot}"
+echo "  - VITE_SOCKET_URL: ${VITE_SOCKET_URL:-https://words.is-a.bot}"
 echo "  - VITE_TELEGRAM_BOT_USERNAME: ${VITE_TELEGRAM_BOT_USERNAME:-baziekalamat_bot}"
 echo "- Backend restarted: pm2 (codenames-server)"
 echo "- Health check: http://localhost:3001/health (OK)"
