@@ -8,7 +8,7 @@ type ImportMetaEnvShape = ImportMetaEnv & {
 };
 
 const importMetaEnv = import.meta.env as ImportMetaEnvShape;
-const isProduction = importMetaEnv.MODE === "production";
+const isProduction = importMetaEnv.PROD;
 
 export const env = {
   APP_NAME: importMetaEnv.VITE_APP_NAME ?? "Words Telegram Mini App",
@@ -20,8 +20,10 @@ export const env = {
     (isProduction ? window.location.origin : "http://localhost:3001"),
   // Opt-in debug flag to compute and log a SHA256 of the Telegram initData
   // on the client for safe comparison with server-side hashes.
-  DEBUG_AUTH_HASH: (importMetaEnv as any).VITE_DEBUG_AUTH_HASH === "true",
-  DEV_MODE: (importMetaEnv as any).VITE_DEV_MODE === "true",
+  DEBUG_AUTH_HASH:
+    !isProduction && (importMetaEnv as any).VITE_DEBUG_AUTH_HASH === "true",
+  DEV_MODE: !isProduction && (importMetaEnv as any).VITE_DEV_MODE === "true",
+  IS_PRODUCTION: isProduction,
   TELEGRAM_BOT_USERNAME: importMetaEnv.VITE_TELEGRAM_BOT_USERNAME ?? "",
 };
 

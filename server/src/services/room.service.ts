@@ -14,6 +14,7 @@ import type {
   Team,
 } from "../../../shared/src/types/room.js";
 import { UserModel } from "../models/user.model.js";
+import mongoose from "mongoose";
 import type { RoomDocument } from "../models/room.model.js";
 import { roomRepository } from "../repositories/room.repository.js";
 import { createGame } from "./game.service.js";
@@ -28,6 +29,7 @@ export interface CreateRoomInput {
 
 export interface CreateRoomResult {
   id: string;
+  stateVersion: number;
   roomCode: string;
   ownerId: number;
   ownerIds: number[];
@@ -404,18 +406,10 @@ async function serializeRoom(room: RoomDocument): Promise<CreateRoomResult> {
     photoUrl?: string | null;
     ghibliAvatarUrl?: string | null;
   }> = [];
-  try {
+  if (mongoose.connection.readyState === 1 && telegramIds.length > 0) {
     users = await UserModel.find({ telegramId: { $in: telegramIds } })
       .select("telegramId photoUrl ghibliAvatarUrl")
       .exec();
-  } catch (e) {
-    // Tests may run without a connected DB; fall back to empty users list.
-    // eslint-disable-next-line no-console
-    console.debug(
-      "serializeRoom: user lookup failed, falling back to null photos",
-      e,
-    );
-    users = [];
   }
 
   const photoMap = new Map<
@@ -467,6 +461,7 @@ async function serializeRoom(room: RoomDocument): Promise<CreateRoomResult> {
 
   return {
     id: room._id.toString(),
+    stateVersion: room.stateVersion ?? 0,
     roomCode: room.roomCode,
     ownerId,
     ownerIds,

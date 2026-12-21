@@ -3,6 +3,11 @@ import type { Room } from "../../../shared/src/types/room";
 
 export type PresenceStatus = "online" | "offline" | "away";
 export type HostControlAction = "timer" | "word-pack" | "theme";
+export type SocketConnectionState =
+  | "connecting"
+  | "connected"
+  | "reconnecting"
+  | "resumed";
 
 export interface LobbyUiState {
   starting: boolean;
@@ -44,6 +49,7 @@ export interface AppState {
   socket: {
     connected: boolean;
     reconnecting: boolean;
+    connectionState: SocketConnectionState;
   };
   room: {
     code: string | null;
@@ -70,6 +76,10 @@ export type AppAction =
   | { type: "AUTH_SET_ERROR"; error: string | null }
   | { type: "SOCKET_SET_CONNECTED"; connected: boolean }
   | { type: "SOCKET_SET_RECONNECTING"; reconnecting: boolean }
+  | {
+      type: "SOCKET_SET_CONNECTION_STATE";
+      connectionState: SocketConnectionState;
+    }
   | { type: "ROOM_SET_CODE"; code: string | null }
   | { type: "ROOM_SET_LOADING"; loading: boolean }
   | { type: "ROOM_SET_ERROR"; error: string | null }
@@ -101,6 +111,7 @@ export const initialAppState: AppState = {
   socket: {
     connected: false,
     reconnecting: false,
+    connectionState: "connecting",
   },
   room: {
     code: null,
@@ -155,13 +166,37 @@ export function appReducer(state: AppState, action: AppAction): AppState {
     case "SOCKET_SET_CONNECTED":
       return {
         ...state,
-        socket: { ...state.socket, connected: action.connected },
+        socket: {
+          ...state.socket,
+          connected: action.connected,
+          connectionState: action.connected ? "connected" : "connecting",
+        },
       };
 
     case "SOCKET_SET_RECONNECTING":
       return {
         ...state,
-        socket: { ...state.socket, reconnecting: action.reconnecting },
+        socket: {
+          ...state.socket,
+          reconnecting: action.reconnecting,
+          connectionState: action.reconnecting
+            ? "reconnecting"
+            : state.socket.connected
+              ? "connected"
+              : "connecting",
+        },
+      };
+
+    case "SOCKET_SET_CONNECTION_STATE":
+      return {
+        ...state,
+        socket: {
+          connected:
+            action.connectionState === "connected" ||
+            action.connectionState === "resumed",
+          reconnecting: action.connectionState === "reconnecting",
+          connectionState: action.connectionState,
+        },
       };
 
     case "ROOM_SET_CODE":
@@ -215,6 +250,17 @@ export function appReducer(state: AppState, action: AppAction): AppState {
       };
 
     case "GAME_SET_DATA":
+      if (
+        action.game &&
+        state.game.data &&
+        (action.game.gameId ?? action.game.id ?? action.game.roomId) ===
+          (state.game.data.gameId ??
+            state.game.data.id ??
+            state.game.data.roomId) &&
+        action.game.stateVersion < state.game.data.stateVersion
+      ) {
+        return state;
+      }
       return {
         ...state,
         game: {

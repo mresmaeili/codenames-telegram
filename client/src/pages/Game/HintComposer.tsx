@@ -27,7 +27,7 @@ export function HintComposer({
         event.preventDefault();
         onSubmit();
       }}
-      className="relative z-20 mt-2 shrink-0 overflow-visible rounded-[16px] border-2 border-[#202020] bg-[#292929] shadow-[0_4px_0_rgba(0,0,0,0.38),0_6px_12px_rgba(0,0,0,0.28)] backdrop-blur-sm animate-event-in sm:rounded-[18px]"
+      className="relative z-20 w-full shrink-0 overflow-visible rounded-[16px] border-2 border-[#202020] bg-[#292929] shadow-[0_4px_0_rgba(0,0,0,0.38),0_6px_12px_rgba(0,0,0,0.28)] backdrop-blur-sm animate-event-in sm:rounded-[18px]"
     >
       {numberPickerOpen ? (
         <div className="absolute bottom-[calc(100%+0.4rem)] left-0 right-0 grid grid-cols-10 gap-0.5 rounded-[16px] border-2 border-[#202020] bg-[#363636] px-1 py-1 shadow-[0_4px_0_rgba(0,0,0,0.38),0_6px_12px_rgba(0,0,0,0.28)] sm:gap-1 sm:rounded-[18px] sm:px-1.5 sm:py-1.5">
@@ -80,7 +80,7 @@ export function HintComposer({
             aria-expanded={numberPickerOpen}
             disabled={submitting}
             onClick={() => setNumberPickerOpen((open) => !open)}
-            className="flex h-10 w-10 items-center justify-center rounded-full border-2 border-[#171717] bg-white text-2xl font-black text-[#e44842] shadow-[inset_0_-2px_0_rgba(0,0,0,0.12),0_2px_3px_rgba(0,0,0,0.35)] transition-transform duration-150 hover:brightness-105 active:scale-90 sm:h-12 sm:w-12 sm:text-3xl"
+            className="flex h-10 w-10 min-w-10 items-center justify-center rounded-full border-2 border-[#171717] bg-white text-2xl font-black tabular-nums text-[#e44842] shadow-[inset_0_-2px_0_rgba(0,0,0,0.12),0_2px_3px_rgba(0,0,0,0.35)] transition-transform duration-150 hover:brightness-105 active:scale-90 sm:h-12 sm:w-12 sm:text-3xl"
           >
             <span key={selectedNumber} className="animate-number-change">
               {selectedNumber}

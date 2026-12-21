@@ -10,6 +10,7 @@ import { useHeaderPopup } from "@/context/HeaderPopupContext";
 import { useSession } from "@/context/SessionContext";
 import { useLobby } from "@/hooks/useLobby";
 import { getSocketClient } from "@/socket/client";
+import { createRoomMutationMetadata } from "@/socket/mutationMetadata";
 import { avatarUrlForPlayer } from "@/lib/avatar";
 import { playActionSound } from "@/lib/sound";
 import { PlayerAdminBadge } from "@/components/PlayerAdminBadge";
@@ -212,6 +213,7 @@ export function LobbyPage({ roomCode, onLeave, onGameStart }: LobbyPageProps) {
     activeSocket.emit("room:start", {
       roomCode: room.roomCode,
       ownerTelegramId: user.telegramId,
+      ...createRoomMutationMetadata(room),
     });
     toast.info("Starting room...");
   }
@@ -231,6 +233,7 @@ export function LobbyPage({ roomCode, onLeave, onGameStart }: LobbyPageProps) {
     activeSocket.emit("room:resetTeams", {
       roomCode: room.roomCode,
       ownerTelegramId: user.telegramId,
+      ...createRoomMutationMetadata(room),
     });
     toast.success("Reset teams sent to the room.");
   }
@@ -250,6 +253,7 @@ export function LobbyPage({ roomCode, onLeave, onGameStart }: LobbyPageProps) {
     activeSocket.emit("room:shuffleTeams", {
       roomCode: room.roomCode,
       ownerTelegramId: user.telegramId,
+      ...createRoomMutationMetadata(room),
     });
     toast.success("Randomize teams sent to the room.");
   }
@@ -266,6 +270,7 @@ export function LobbyPage({ roomCode, onLeave, onGameStart }: LobbyPageProps) {
       creatorTelegramId: user.telegramId,
       targetTelegramId,
       isAdmin,
+      ...createRoomMutationMetadata(room),
     });
     closePopup();
     toast.info(isAdmin ? "Admin access granted." : "Admin access removed.");
@@ -287,6 +292,7 @@ export function LobbyPage({ roomCode, onLeave, onGameStart }: LobbyPageProps) {
       targetTelegramId,
       team,
       role,
+      ...createRoomMutationMetadata(room),
     });
     closePopup();
   }
@@ -302,6 +308,7 @@ export function LobbyPage({ roomCode, onLeave, onGameStart }: LobbyPageProps) {
       roomCode: room.roomCode,
       actorTelegramId: user.telegramId,
       targetTelegramId,
+      ...createRoomMutationMetadata(room),
     });
     closePopup();
     toast.info("Removing spectator...");
@@ -387,6 +394,7 @@ export function LobbyPage({ roomCode, onLeave, onGameStart }: LobbyPageProps) {
 
     activeSocket.emit("room:addBot", {
       roomCode: room.roomCode,
+      ...createRoomMutationMetadata(room),
     });
     toast.info("Adding bot to the room...");
   }
@@ -420,6 +428,7 @@ export function LobbyPage({ roomCode, onLeave, onGameStart }: LobbyPageProps) {
       roomCode: room.roomCode,
       ownerTelegramId: user.telegramId,
       settings: settingsForm,
+      ...createRoomMutationMetadata(room),
     });
     if (settingsPopupAction === "theme") {
       playActionSound("theme", settingsForm.theme);
@@ -818,6 +827,7 @@ export function LobbyPage({ roomCode, onLeave, onGameStart }: LobbyPageProps) {
         telegramId: user.telegramId,
         team: nextTeam,
         role: nextRole,
+        ...createRoomMutationMetadata(room),
       },
       async (ack?: { error?: string }) => {
         if (ack?.error) {
@@ -859,6 +869,7 @@ export function LobbyPage({ roomCode, onLeave, onGameStart }: LobbyPageProps) {
         telegramId: user.telegramId,
         team: null,
         role: "operative",
+        ...createRoomMutationMetadata(room),
       },
       async (ack?: { error?: string }) => {
         if (ack?.error) {
@@ -960,11 +971,9 @@ export function LobbyPage({ roomCode, onLeave, onGameStart }: LobbyPageProps) {
           />
         ) : null}
 
-        {starting ? (
-          <div className="shrink-0 pb-2">
-            <LoadingIndicator />
-          </div>
-        ) : null}
+        <div className="flex h-8 shrink-0 items-center justify-center">
+          {starting ? <LoadingIndicator /> : null}
+        </div>
 
         <div className="lobby-content min-h-0 flex-1 overflow-hidden">
           {loading ? (
@@ -979,17 +988,33 @@ export function LobbyPage({ roomCode, onLeave, onGameStart }: LobbyPageProps) {
             </div>
           ) : room ? (
             <>
-              <div className="lobby-body min-h-0 overflow-hidden">
+              <div className="lobby-body min-h-0 flex-1 overflow-y-auto overscroll-y-contain">
                 <div className="lobby-room-meta mt-2 w-full shrink-0 px-2">
-                  <div className="lobby-spectators rounded-xl border border-white/15 bg-white/5 px-3 py-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="text-xs font-black uppercase tracking-[0.18em] text-white/60">
-                        Spectators
+                  <div
+                    className={`lobby-spectators rounded-xl border border-white/15 bg-white/5 px-3 py-2 ${
+                      displaySpectatorPlayers.length === 0
+                        ? "lobby-spectators-empty"
+                        : ""
+                    }`}
+                  >
+                    {displaySpectatorPlayers.length === 0 ? (
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="text-xs font-black uppercase tracking-[0.18em] text-white/60">
+                          Spectators
+                        </div>
+                        <div className="text-xs text-white/40 italic">
+                          No spectators
+                        </div>
                       </div>
-                    </div>
-                    <div className="lobby-spectator-list flex min-h-10 items-center justify-center gap-2 overflow-x-auto py-1">
-                      {displaySpectatorPlayers.length > 0 ? (
-                        displaySpectatorPlayers.map((p) => (
+                    ) : (
+                      <>
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="text-xs font-black uppercase tracking-[0.18em] text-white/60">
+                            Spectators
+                          </div>
+                        </div>
+                        <div className="lobby-spectator-list flex min-h-10 items-center justify-center gap-2 overflow-x-auto py-1">
+                          {displaySpectatorPlayers.map((p) => (
                           <div
                             key={p.userId}
                             className="relative flex flex-col items-center gap-0.5 rounded-full bg-white/5 px-1.5 py-0.5"
@@ -1035,13 +1060,10 @@ export function LobbyPage({ roomCode, onLeave, onGameStart }: LobbyPageProps) {
                               </button>
                             ) : null}
                           </div>
-                        ))
-                      ) : (
-                        <div className="text-xs text-white/40 italic">
-                          No spectators
+                          ))}
                         </div>
-                      )}
-                    </div>
+                      </>
+                    )}
                   </div>
                 </div>
 
@@ -1057,7 +1079,7 @@ export function LobbyPage({ roomCode, onLeave, onGameStart }: LobbyPageProps) {
                   onOpenThemeSettings={() => handleOpenSettingsPopup("theme")}
                 />
 
-                <div className="lobby-team-cards-scroll min-h-0 flex-1">
+                <div className="lobby-team-cards-scroll shrink-0">
                   <LobbyAssignmentsPanel
                     bluePlayers={displayBluePlayers}
                     redPlayers={displayRedPlayers}
@@ -1070,18 +1092,33 @@ export function LobbyPage({ roomCode, onLeave, onGameStart }: LobbyPageProps) {
                     activeRole={currentPlayer?.role}
                     theme={room.settings.theme}
                   />
-
-                  <div className="lobby-start mt-4 shrink-0">
-                    <button
-                      type="button"
-                      onClick={handleStartGame}
-                      className="lobby-start-button mt-4 w-full rounded-full border-2 border-[#a5ff55] bg-linear-to-b from-[#54e313] to-[#25b900] px-4 py-4 text-3xl font-black uppercase tracking-tight text-white shadow-[inset_0_2px_0_rgba(255,255,255,0.42),0_5px_0_#168900,0_12px_18px_rgba(40,200,100,0.35)]"
-                    >
-                      Start game
-                    </button>
-                  </div>
                 </div>
               </div>
+              <footer className="lobby-sticky-action sticky bottom-0 z-10 shrink-0">
+                {isOwner ? (
+                  <button
+                    type="button"
+                    onClick={handleStartGame}
+                    className="lobby-start-button min-h-12 w-full rounded-full border-2 border-[#a5ff55] bg-linear-to-b from-[#54e313] to-[#25b900] px-4 py-2 text-2xl font-black uppercase tracking-tight text-white shadow-[inset_0_2px_0_rgba(255,255,255,0.42),0_5px_0_#168900,0_12px_18px_rgba(40,200,100,0.35)]"
+                  >
+                    Start game
+                  </button>
+                ) : (
+                  <div
+                    className="lobby-ready-status flex min-h-12 items-center justify-between gap-2 rounded-xl border border-white/15 bg-[#111820] px-3 py-2"
+                    role="status"
+                  >
+                    <span className="text-xs font-bold text-white">
+                      {currentPlayer && isPlayerReady(currentPlayer)
+                        ? "Ready to play"
+                        : "Choose a team to be ready"}
+                    </span>
+                    <span className="text-[10px] text-white/60">
+                      Waiting for host
+                    </span>
+                  </div>
+                )}
+              </footer>
             </>
           ) : null}
         </div>

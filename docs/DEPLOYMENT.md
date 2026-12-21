@@ -9,24 +9,26 @@ This MVP is designed for deployment on an Oracle Cloud VPS with Node.js, MongoDB
 Create a production environment file from the repository example and keep it local to the deployment machine:
 
 ```bash
-cp .env.example .env
+cp server/.env.example .env
 ```
 
-Then update the values in .env:
+Then update the values in `.env` and set `GUEST_AUTH_SECRET` to the output of
+`openssl rand -hex 32`:
 
 ```bash
 NODE_ENV=production
 PORT=3001
 MONGODB_URI=mongodb://127.0.0.1:27017/codenames
 TELEGRAM_BOT_TOKEN=your-production-bot-token
-CORS_ORIGIN=https://your-domain.com
+GUEST_AUTH_SECRET=<64-character value generated with openssl rand -hex 32>
+CORS_ORIGIN=https://words.is-a.bot
 
 VITE_APP_NAME=Codenames Telegram Mini App
-VITE_API_BASE_URL=https://your-domain.com
-VITE_SOCKET_URL=https://your-domain.com
+VITE_API_BASE_URL=https://words.is-a.bot
+VITE_SOCKET_URL=https://words.is-a.bot
 VITE_TELEGRAM_BOT_USERNAME=baziekalamat_bot
 
-# Temporary browser testing only; do not enable for public production use.
+# Keep disabled for production; server and client production builds enforce this.
 DEV_MODE=false
 ```
 
@@ -98,15 +100,16 @@ without the `@` character when building the client. The bot domain must be
 configured for the deployed HTTPS domain in BotFather. Users can then choose
 the Telegram Login Widget on the authentication screen.
 
-For temporary browser testing, set `DEV_MODE=true` in the server environment and redeploy. Then open:
+For local browser testing only, run the server with `NODE_ENV=development` and
+`DEV_MODE=true`. Do not enable development auth on a public deployment; production
+server and client configurations disable it regardless of the flag.
 
 ```text
-https://your-domain.com/?dev=1&user=Alice&v=20260908
+http://localhost:5173/?dev=1&user=Alice
 ```
 
-Use a different `user` value in another browser or tab. The server must be restarted with updated environment variables; `deploy.sh` passes `--update-env` to PM2 for this.
-
-Disable `DEV_MODE` again after testing because it allows synthetic users without Telegram authentication.
+Use a different `user` value in another browser or tab. The server must be
+restarted with updated environment variables.
 
 ## Docker
 

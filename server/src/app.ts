@@ -31,21 +31,12 @@ export function createApp() {
   app.use(
     cors({
       origin: (origin, callback) => {
-        const allowedOrigins = new Set([
-          env.CORS_ORIGIN,
-          "http://localhost:5173",
-          "http://127.0.0.1:5173",
-          "http://localhost:5174",
-          "http://127.0.0.1:5174",
-          "http://localhost:5175",
-          "http://127.0.0.1:5175",
-        ]);
-
         const isLocalViteOrigin =
+          env.DEV_MODE &&
           typeof origin === "string" &&
           /^(https?:\/\/)(localhost|127\.0\.0\.1):517[3-9]$/.test(origin);
 
-        if (!origin || allowedOrigins.has(origin) || isLocalViteOrigin) {
+        if (!origin || origin === env.CORS_ORIGIN || isLocalViteOrigin) {
           callback(null, true);
           return;
         }

@@ -26,21 +26,15 @@ export function shouldAllowDevSocketAuth(
   if (
     auth.dev !== true ||
     typeof auth.telegramId !== "number" ||
-    auth.telegramId <= 0
+    auth.telegramId <= 0 ||
+    !serverDevModeEnabled
   ) {
     return false;
   }
 
   return (
-    serverDevModeEnabled ||
-    requestOrigin === "http://localhost:5173" ||
-    requestOrigin === "http://localhost:5174" ||
-    requestOrigin === "http://localhost:5175" ||
-    requestOrigin === "http://localhost:5176" ||
-    requestOrigin === "http://localhost:5177" ||
-    requestOrigin === "http://localhost:5178" ||
-    requestOrigin === "http://localhost:5179" ||
-    /^http:\/\/127\.0\.0\.1:517[3-9]$/.test(requestOrigin ?? "")
+    !requestOrigin ||
+    /^http:\/\/(localhost|127\.0\.0\.1):517[3-9]$/.test(requestOrigin)
   );
 }
 
@@ -57,6 +51,7 @@ export function createSocketServer(
     cors: {
       origin: (origin, callback) => {
         const isLocalDevOrigin =
+          env.DEV_MODE &&
           typeof origin === "string" &&
           /^http:\/\/(localhost|127\.0\.0\.1):517[3-9]$/.test(origin);
         callback(
@@ -143,6 +138,7 @@ export function createSocketServer(
           socket.data.roomCode,
           socket.data.telegramId,
           "offline",
+          socket.id,
         );
       }
     });

@@ -8,6 +8,7 @@ import { applyCardReveal } from "./reveal.service.js";
 import { applyGameCompletion } from "./win-condition.service.js";
 import { applyTurnOutcome } from "./turn.service.js";
 import { getRemainingCardCounts } from "./game.service.js";
+import { calculateTurnEndsAt } from "../../../shared/src/utils/game-timer.js";
 
 export interface SubmitHintCommand {
   gameId: string;
@@ -119,6 +120,15 @@ export async function submitHint(
       ],
       phase: "operatives",
       phaseStartedAt: result.game.hintSubmittedAt,
+      turnEndsAt: calculateTurnEndsAt(
+        {
+          ...game,
+          phase: "operatives",
+          phaseStartedAt: result.game.hintSubmittedAt,
+          hintSubmittedAt: result.game.hintSubmittedAt,
+        },
+        room.settings,
+      ),
     },
     game.updatedAt,
   );
@@ -226,6 +236,7 @@ export async function passTurn(
     senderTelegramId: command.telegramId,
   });
 
+  const phaseStartedAt = new Date();
   const updatedGame = await gameRepository.update(
     command.gameId,
     {
@@ -237,6 +248,7 @@ export async function passTurn(
       selectedCardId: result.game.selectedCardId,
       selectedByPlayerId: result.game.selectedByPlayerId,
       selectedAt: result.game.selectedAt,
+      pendingSelections: [],
       rounds: (game.rounds ?? []).map((round, index, rounds) =>
         index === rounds.length - 1
           ? {
@@ -255,8 +267,18 @@ export async function passTurn(
           : round,
       ),
       phase: "spymaster",
-      phaseStartedAt: new Date(),
-      turnStartedAt: new Date(),
+      phaseStartedAt,
+      turnStartedAt: phaseStartedAt,
+      turnEndsAt: calculateTurnEndsAt(
+        {
+          ...game,
+          phase: "spymaster",
+          phaseStartedAt,
+          turnStartedAt: phaseStartedAt,
+          hintSubmittedAt: null,
+        },
+        room.settings,
+      ),
     },
     game.updatedAt,
   );
@@ -421,6 +443,28 @@ export async function revealCard(
     };
   }
 
+  const turnChanged = resolvedGame.currentTurn !== game.currentTurn;
+  const phaseStartedAt = turnChanged ? new Date() : game.phaseStartedAt;
+  const nextPhase = turnChanged
+    ? "spymaster"
+    : (game.phase ?? "operatives");
+  const turnEndsAt = completionResult.completed
+    ? null
+    : turnChanged
+      ? calculateTurnEndsAt(
+          {
+            ...game,
+            phase: nextPhase,
+            phaseStartedAt,
+            turnStartedAt: phaseStartedAt,
+            hintSubmittedAt: null,
+          },
+          room.settings,
+        )
+      : (game.turnEndsAt ??
+        calculateTurnEndsAt(game, room.settings) ??
+        null);
+
   const updatedGame = await gameRepository.update(
     command.gameId,
     {
@@ -450,11 +494,12 @@ export async function revealCard(
         ? completionResult.game.completedAt
         : (game.completedAt ?? null),
       rounds,
-      ...(resolvedGame.currentTurn !== game.currentTurn
+      turnEndsAt,
+      ...(turnChanged
         ? {
-            phase: "spymaster",
-            phaseStartedAt: new Date(),
-            turnStartedAt: new Date(),
+            phase: nextPhase,
+            phaseStartedAt,
+            turnStartedAt: phaseStartedAt,
           }
         : {}),
     },

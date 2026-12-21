@@ -6,6 +6,7 @@ export function createRoomDocument(
 ): RoomDocument {
   const room = {
     _id: "room-id" as unknown as RoomDocument["_id"],
+    stateVersion: 0,
     roomCode: "ABC123",
     ownerId: 1,
     ownerIds: [1],

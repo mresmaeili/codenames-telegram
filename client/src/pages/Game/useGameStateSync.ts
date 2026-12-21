@@ -30,7 +30,8 @@ export function useGameStateSync(
 
     const handleState = (snapshot: GameStateSnapshot) => {
       if (!snapshot?.game || !snapshot?.room) return;
-      const gameId = snapshot.game.id ?? snapshot.game.roomId;
+      const gameId =
+        snapshot.game.gameId ?? snapshot.game.id ?? snapshot.game.roomId;
       const stateVersion = snapshot.game.stateVersion ?? 0;
       const latest = latestVersionRef.current;
       if (

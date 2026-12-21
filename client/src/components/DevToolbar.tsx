@@ -7,6 +7,8 @@ import {
   getSocketClientStatus,
   reconnectSocketClient,
 } from "@/socket/client";
+import { createRoomMutationMetadata } from "@/socket/mutationMetadata";
+import { useAppState } from "@/state/AppStateContext";
 
 export function DevToolbar() {
   const devModeEnabled = isDevModeEnabled();
@@ -17,6 +19,7 @@ export function DevToolbar() {
     Array<{ event: string; payload: unknown; timestamp: string }>
   >([]);
   const socket = getSocketClient();
+  const { state } = useAppState();
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -70,6 +73,7 @@ export function DevToolbar() {
       socket.emit("room:start", {
         roomCode,
         ownerTelegramId: devUser.telegramId,
+        ...createRoomMutationMetadata(state.room.data),
       });
       pushEventLog("room:start", {
         roomCode,
@@ -81,7 +85,7 @@ export function DevToolbar() {
     return () => {
       socket.off("room:devPopulated", handleBotsPopulated);
     };
-  }, [currentRoom, devUser, socket]);
+  }, [currentRoom, devUser, socket, state.room.data]);
 
   if (!devModeEnabled || typeof window === "undefined") {
     return null;
@@ -116,8 +120,12 @@ export function DevToolbar() {
       return;
     }
 
-    socket.emit("room:reset", { roomCode });
-    pushEventLog("room:reset", { roomCode });
+    const payload = {
+      roomCode,
+      ...createRoomMutationMetadata(state.room.data),
+    };
+    socket.emit("room:reset", payload);
+    pushEventLog("room:reset", payload);
   };
 
   const handleRevealKeycard = () => {
@@ -136,7 +144,11 @@ export function DevToolbar() {
       return;
     }
 
-    socket.emit("room:populateBots", { roomCode, count: 5 });
+    socket.emit("room:populateBots", {
+      roomCode,
+      count: 5,
+      ...createRoomMutationMetadata(state.room.data),
+    });
     pushEventLog("room:populateBots", { roomCode, count: 5 });
   };
 

@@ -10,13 +10,23 @@ import {
   gameBelongsToRoom,
   hasTurnTimerExpired,
 } from "./room.socket.helpers.js";
+import {
+  getCurrentMaskedSnapshot,
+  getMutationErrorCode,
+  hasMutationMetadata,
+  StaleStateError,
+} from "./mutation-errors.js";
+import { serializeRoomMutation } from "../utils/room-mutation-queue.js";
 import type { Room } from "../../../shared/src/types/room.js";
 import type {
   GameHintInputPayload,
   GamePassInputPayload,
 } from "../../../shared/src/types/socket.js";
+import { calculateTurnEndsAt } from "../../../shared/src/utils/game-timer.js";
 
-type GameActionAcknowledgement = (error?: { message: string }) => void;
+type GameActionAcknowledgement = (
+  error?: { code?: string; message: string; snapshot?: unknown },
+) => void;
 type EmitGameState = (
   io: SocketIOServer,
   roomCode: string,
@@ -40,6 +50,7 @@ export function registerGameActionSocketHandlers(
           typeof payload.gameId !== "string" ||
           typeof payload.roomCode !== "string" ||
           typeof payload.telegramId !== "number" ||
+          !hasMutationMetadata(payload) ||
           typeof payload.word !== "string" ||
           typeof payload.number !== "number"
         ) {
@@ -48,27 +59,52 @@ export function registerGameActionSocketHandlers(
           return;
         }
 
-        const actorTelegramId = getActorTelegramId(socket, payload.telegramId);
-        const result = await submitHint({
-          gameId: payload.gameId,
-          roomCode: payload.roomCode,
-          telegramId: actorTelegramId,
-          word: payload.word,
-          number: payload.number,
-        });
+        await serializeRoomMutation(payload.roomCode, payload.actionId as string, async () => {
+          const currentGame = await gameRepository.findById(payload.gameId as string);
+          if (
+            !currentGame ||
+            currentGame.stateVersion !== payload.expectedVersion ||
+            currentGame.turnId !== payload.turnId
+          ) {
+            throw new StaleStateError();
+          }
+          const currentRoom = await RoomModel.findOne({
+            roomCode: (payload.roomCode as string).toUpperCase(),
+          }).exec();
+          if (
+            currentRoom &&
+            hasTurnTimerExpired(currentGame, currentRoom)
+          ) {
+            throw new Error("The turn timer has expired.");
+          }
+          const actorTelegramId = getActorTelegramId(socket, payload.telegramId);
+          const result = await submitHint({
+            gameId: payload.gameId as string,
+            roomCode: payload.roomCode as string,
+            telegramId: actorTelegramId,
+            word: payload.word as string,
+            number: payload.number as number,
+          });
 
-        await emitGameState(
-          io,
-          payload.roomCode.toUpperCase(),
-          result.room as unknown as Room,
-          result.game,
-        );
-        acknowledge?.();
+          await emitGameState(
+            io,
+            (payload.roomCode as string).toUpperCase(),
+            result.room as unknown as Room,
+            result.game,
+          );
+          acknowledge?.();
+        });
       } catch (error) {
         const message =
           error instanceof Error ? error.message : "Unable to submit hint.";
-        socket.emit("game:error", { message });
-        acknowledge?.({ message });
+        const code = getMutationErrorCode(error);
+        const snapshot = await getCurrentMaskedSnapshot(
+          socket,
+          payload.gameId,
+          payload.telegramId,
+        );
+        socket.emit("game:error", { code, message, snapshot });
+        acknowledge?.({ code, message, snapshot });
       }
     },
   );
@@ -83,42 +119,46 @@ export function registerGameActionSocketHandlers(
         if (
           typeof payload.gameId !== "string" ||
           typeof payload.roomCode !== "string" ||
-          typeof payload.telegramId !== "number"
+          typeof payload.telegramId !== "number" ||
+          !hasMutationMetadata(payload)
         ) {
           socket.emit("game:error", { message: "Invalid pass payload." });
           acknowledge?.({ message: "Invalid pass payload." });
           return;
         }
 
+        await serializeRoomMutation(payload.roomCode, payload.actionId as string, async () => {
         const actorTelegramId = getActorTelegramId(socket, payload.telegramId);
-        const game = await gameRepository.findById(payload.gameId);
+        const game = await gameRepository.findById(payload.gameId as string);
         if (!game) {
-          socket.emit("game:error", { message: "Game not found." });
-          return;
+          throw new Error("Game not found.");
+        }
+        if (
+          game.stateVersion !== payload.expectedVersion ||
+          game.turnId !== payload.turnId
+        ) {
+          throw new StaleStateError();
         }
 
         const room = await RoomModel.findOne({
-          roomCode: payload.roomCode.toUpperCase(),
+          roomCode: (payload.roomCode as string).toUpperCase(),
         }).exec();
         if (!room) {
-          socket.emit("game:error", { message: "Room not found." });
-          return;
+          throw new Error("Room not found.");
         }
         if (!gameBelongsToRoom(game, room)) {
-          socket.emit("game:error", {
-            message: "Game does not belong to this room.",
-          });
-          return;
+          throw new Error("Game does not belong to this room.");
         }
 
         const timeoutRequested = payload.timeout === true;
+        const timerExpired = hasTurnTimerExpired(game, room);
         const timeoutAllowed =
-          timeoutRequested && hasTurnTimerExpired(game, room);
+          timeoutRequested && timerExpired;
+        if (timerExpired && !timeoutRequested) {
+          throw new Error("The turn timer has expired.");
+        }
         if (timeoutRequested && !timeoutAllowed) {
-          socket.emit("game:error", {
-            message: "The turn timer has not expired.",
-          });
-          return;
+          throw new Error("The turn timer has not expired.");
         }
 
         const validation = validateGameplayAction({
@@ -140,8 +180,7 @@ export function registerGameActionSocketHandlers(
           },
         });
         if (!validation.ok) {
-          socket.emit("game:error", { message: validation.error });
-          return;
+          throw new Error(validation.error ?? "Invalid game phase.");
         }
 
         const result = applyTurnPass({
@@ -184,9 +223,10 @@ export function registerGameActionSocketHandlers(
                   : round,
               )
             : existingRounds;
+        const phaseStartedAt = new Date();
 
         const updatedGame = await gameRepository.update(
-          payload.gameId,
+          payload.gameId as string,
           {
             currentTurn: result.game.currentTurn,
             remainingGuesses: result.game.remainingGuesses,
@@ -196,30 +236,47 @@ export function registerGameActionSocketHandlers(
             selectedCardId: result.game.selectedCardId,
             selectedByPlayerId: result.game.selectedByPlayerId,
             selectedAt: result.game.selectedAt,
+            pendingSelections: [],
             rounds,
             phase: "spymaster",
-            phaseStartedAt: new Date(),
-            turnStartedAt: new Date(),
+            phaseStartedAt,
+            turnStartedAt: phaseStartedAt,
+            turnEndsAt: calculateTurnEndsAt(
+              {
+                ...game,
+                phase: "spymaster",
+                phaseStartedAt,
+                turnStartedAt: phaseStartedAt,
+                hintSubmittedAt: null,
+              },
+              room.settings,
+            ),
           },
           game.updatedAt,
         );
         if (!updatedGame) {
-          socket.emit("game:error", { message: "Unable to pass turn." });
-          return;
+          throw new Error("Unable to pass turn.");
         }
 
         await emitGameState(
           io,
-          payload.roomCode.toUpperCase(),
+          (payload.roomCode as string).toUpperCase(),
           room as unknown as Room,
           updatedGame,
         );
         acknowledge?.();
+        });
       } catch (error) {
         const message =
           error instanceof Error ? error.message : "Unable to pass turn.";
-        socket.emit("game:error", { message });
-        acknowledge?.({ message });
+        const code = getMutationErrorCode(error);
+        const snapshot = await getCurrentMaskedSnapshot(
+          socket,
+          payload.gameId,
+          payload.telegramId,
+        );
+        socket.emit("game:error", { code, message, snapshot });
+        acknowledge?.({ code, message, snapshot });
       }
     },
   );

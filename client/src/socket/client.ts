@@ -21,14 +21,16 @@ interface SocketClientMessage {
   socketId: string;
   timestamp: string;
 }
+export type SocketConnectionState =
+  | "connecting"
+  | "connected"
+  | "reconnecting"
+  | "resumed";
 
 let socketInstance: Socket | null = null;
 let socketEndpoint: string | null = null;
-let socketReconnecting = false;
-type SocketLifecycleListener = (
-  connected: boolean,
-  reconnecting: boolean,
-) => void;
+let socketConnectionState: SocketConnectionState = "connecting";
+type SocketLifecycleListener = (state: SocketConnectionState) => void;
 const socketLifecycleListeners = new Set<SocketLifecycleListener>();
 
 function notifySocketLifecycle(): void {
@@ -36,10 +38,8 @@ function notifySocketLifecycle(): void {
     return;
   }
 
-  const connected = socketInstance.connected;
-  const reconnecting = socketReconnecting;
   for (const listener of socketLifecycleListeners) {
-    listener(connected, reconnecting);
+    listener(socketConnectionState);
   }
 }
 
@@ -48,7 +48,7 @@ export function subscribeSocketLifecycle(
 ): () => void {
   socketLifecycleListeners.add(listener);
   if (socketInstance) {
-    listener(socketInstance.connected, socketReconnecting);
+    listener(socketConnectionState);
   }
 
   return () => {
@@ -74,27 +74,29 @@ export function createSocketClient(options: SocketClientOptions): Socket {
   });
 
   socketInstance.on("connect", () => {
-    socketReconnecting = false;
+    socketConnectionState = "connected";
     notifySocketLifecycle();
   });
 
   socketInstance.on("reconnect", () => {
-    socketReconnecting = false;
+    socketConnectionState = "resumed";
     notifySocketLifecycle();
   });
 
   socketInstance.io.on("reconnect_attempt", () => {
-    socketReconnecting = true;
+    socketConnectionState = "reconnecting";
     notifySocketLifecycle();
   });
 
   socketInstance.on("disconnect", (_reason: string) => {
-    socketReconnecting = false;
+    socketConnectionState = "reconnecting";
     notifySocketLifecycle();
   });
 
   socketInstance.on("connected", (_payload: SocketClientMessage) => {
-    socketReconnecting = false;
+    if (socketConnectionState === "connected") {
+      socketConnectionState = "resumed";
+    }
     notifySocketLifecycle();
   });
 
@@ -158,4 +160,5 @@ export function disconnectSocketClient(): void {
 
   socketInstance.disconnect();
   socketInstance = null;
+  socketConnectionState = "connecting";
 }

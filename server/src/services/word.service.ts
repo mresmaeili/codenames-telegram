@@ -303,7 +303,11 @@ export async function saveWordPool(input: WordPoolInput) {
         isDefault: Boolean(input.isDefault),
       },
     },
-    { new: true, upsert: true, setDefaultsOnInsert: true },
+    {
+      returnDocument: "after",
+      upsert: true,
+      setDefaultsOnInsert: true,
+    },
   ).exec();
 
   return pool;

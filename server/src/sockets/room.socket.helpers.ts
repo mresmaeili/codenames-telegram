@@ -1,6 +1,9 @@
 import type { Server as SocketIOServer, Socket } from "socket.io";
 
 import { env } from "../config/env.js";
+import { RoomModel } from "../models/room.model.js";
+import { serializeRoomMutation } from "../utils/room-mutation-queue.js";
+import type { RoomPlayer } from "../../../shared/src/types/room.js";
 
 export function roleSocketRoom(
   roomCode: string,
@@ -14,16 +17,74 @@ export function playerSocketRoom(roomCode: string, telegramId: number): string {
 }
 
 const roomPresence = new Map<string, Map<number, "online" | "offline">>();
+const activeSocketIds = new Map<string, Map<number, Set<string>>>();
+const hostMigrationTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+export function getActiveSocketCount(
+  roomCode: string,
+  telegramId: number,
+): number {
+  return (
+    activeSocketIds
+      .get(roomCode.toUpperCase())
+      ?.get(telegramId)?.size ?? 0
+  );
+}
+
+export function chooseHostSuccessor(
+  players: RoomPlayer[],
+  activeTelegramIds: Set<number>,
+): RoomPlayer | null {
+  return (
+    players
+      .filter((player) => activeTelegramIds.has(player.telegramId))
+      .sort(
+        (left, right) =>
+          left.joinedAt.getTime() - right.joinedAt.getTime() ||
+          left.telegramId - right.telegramId,
+      )[0] ?? null
+  );
+}
+
+export function migrateHostOwnership(
+  ownerIds: number[],
+  successorTelegramId: number,
+): { ownerId: number; ownerIds: number[] } {
+  return {
+    ownerId: successorTelegramId,
+    ownerIds: ownerIds.includes(successorTelegramId)
+      ? [...ownerIds]
+      : [...ownerIds, successorTelegramId],
+  };
+}
 
 export function markSocketPresence(
   io: SocketIOServer,
   roomCode: string,
   telegramId: number,
   presence: "online" | "offline",
+  socketId?: string,
 ): void {
   const normalizedRoomCode = roomCode.toUpperCase();
   const players = roomPresence.get(normalizedRoomCode) ?? new Map();
-  players.set(telegramId, presence);
+  const socketsByPlayer =
+    activeSocketIds.get(normalizedRoomCode) ?? new Map<number, Set<string>>();
+  const sockets = socketsByPlayer.get(telegramId) ?? new Set<string>();
+  const migrationKey = `${normalizedRoomCode}:${telegramId}`;
+  if (presence === "online") {
+    if (socketId) sockets.add(socketId);
+    players.set(telegramId, "online");
+    const timer = hostMigrationTimers.get(migrationKey);
+    if (timer) clearTimeout(timer);
+    hostMigrationTimers.delete(migrationKey);
+  } else {
+    if (socketId) sockets.delete(socketId);
+    const stillConnected = sockets.size > 0;
+    players.set(telegramId, stillConnected ? "online" : "offline");
+    if (!stillConnected) scheduleHostMigration(io, normalizedRoomCode, telegramId, migrationKey);
+  }
+  socketsByPlayer.set(telegramId, sockets);
+  activeSocketIds.set(normalizedRoomCode, socketsByPlayer);
   roomPresence.set(normalizedRoomCode, players);
   io.to(normalizedRoomCode).emit("room:presence", {
     roomCode: normalizedRoomCode,
@@ -32,6 +93,53 @@ export function markSocketPresence(
       presence: status,
     })),
   });
+}
+
+function scheduleHostMigration(
+  io: SocketIOServer,
+  roomCode: string,
+  disconnectedTelegramId: number,
+  timerKey: string,
+): void {
+  const timer = setTimeout(() => {
+    hostMigrationTimers.delete(timerKey);
+    void serializeRoomMutation(
+      roomCode,
+      `host-migration:${timerKey}:${Date.now()}`,
+      async () => {
+      const room = await RoomModel.findOne({ roomCode }).exec();
+      const onlineSockets = activeSocketIds.get(roomCode);
+      if (
+        !room ||
+        room.ownerId !== disconnectedTelegramId ||
+        (onlineSockets?.get(disconnectedTelegramId)?.size ?? 0) > 0
+      ) {
+        return;
+      }
+
+      const activeTelegramIds = new Set(
+        Array.from(onlineSockets ?? [])
+          .filter(([, sockets]) => sockets.size > 0)
+          .map(([telegramId]) => telegramId),
+      );
+      const successor = chooseHostSuccessor(room.players, activeTelegramIds);
+      if (!successor) return;
+
+      const ownership = migrateHostOwnership(
+        room.ownerIds,
+        successor.telegramId,
+      );
+      room.ownerId = ownership.ownerId;
+      room.ownerIds = ownership.ownerIds;
+      const updatedRoom = await room.save();
+      io.to(roomCode).emit("room:updated", updatedRoom);
+      },
+    ).catch((error: unknown) => {
+      console.error("Host migration failed.", error);
+    });
+  }, 5000);
+  timer.unref();
+  hostMigrationTimers.set(timerKey, timer);
 }
 
 export async function joinSocketRoleRooms(
@@ -87,6 +195,7 @@ export function hasTurnTimerExpired(
     hintSubmittedAt?: Date | null;
     phaseStartedAt?: Date | null;
     turnStartedAt?: Date | null;
+    turnEndsAt?: Date | null;
     createdAt?: Date;
   },
   room: {
@@ -98,6 +207,11 @@ export function hasTurnTimerExpired(
     };
   },
 ): boolean {
+  if (room.settings.timer === "none") return false;
+  if (game.turnEndsAt) {
+    const turnEndsAtMs = new Date(game.turnEndsAt).getTime();
+    return Number.isFinite(turnEndsAtMs) && Date.now() >= turnEndsAtMs;
+  }
   const phase = (game as { phase?: string }).phase;
   const isOperativePhase = phase === "operatives";
   const baseTimer = isOperativePhase

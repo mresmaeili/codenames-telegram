@@ -45,6 +45,10 @@ function computeTelegramIdFromName(value: string): number {
 }
 
 export function isDevModeEnabled(): boolean {
+  if (env.IS_PRODUCTION) {
+    return false;
+  }
+
   if (env.DEV_MODE) {
     return true;
   }

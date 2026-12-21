@@ -2,6 +2,7 @@ import type { UpdateQuery } from "mongoose";
 
 import { GameModel, type GameDocument } from "../models/game.model.js";
 import type { Game } from "../../../shared/src/types/game.js";
+import { randomUUID } from "node:crypto";
 
 export interface GameRepository {
   create(game: Partial<Game>): Promise<GameDocument>;
@@ -35,13 +36,18 @@ export const gameRepository: GameRepository = {
       filter,
       {
         ...update,
+        ...(update.currentTurn !== undefined ||
+        update.phase !== undefined ||
+        update.status !== undefined
+          ? { turnId: randomUUID() }
+          : {}),
         $inc: {
           ...(update.$inc ?? {}),
           stateVersion: 1,
         },
         updatedAt: new Date(),
       },
-      { new: true, timestamps: false },
+      { returnDocument: "after", timestamps: false },
     ).exec();
   },
 };

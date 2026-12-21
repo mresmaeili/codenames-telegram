@@ -32,6 +32,70 @@ interface RoomResponse {
   updatedAt: string;
 }
 
+interface GuestEntryPanelProps {
+  guestName: string;
+  loading: boolean;
+  onGuestNameChange: (name: string) => void;
+  onSubmit: (event: FormEvent<HTMLFormElement>) => void;
+}
+
+export function GuestEntryPanel({
+  guestName,
+  loading,
+  onGuestNameChange,
+  onSubmit,
+}: GuestEntryPanelProps) {
+  return (
+    <PageContainer>
+      <div className="flex min-h-[100dvh] w-full items-center justify-center bg-[#273238] px-3 py-4 sm:px-6">
+        <main className="w-full max-w-md rounded-[28px] border border-[#d8c9b5] bg-[#f4ecdf] px-4 py-5 text-[#263238] shadow-[0_16px_40px_rgba(25,29,32,0.3)] sm:px-6 sm:py-6">
+          <header className="text-center">
+            <p className="text-[10px] font-black uppercase tracking-[0.24em] text-[#a84b36]">
+              REAL-TIME WORD GAME
+            </p>
+            <h1 className="mt-1 py-0.5 text-4xl leading-tight font-black tracking-[-0.05em] text-[#263238]">
+              Words
+            </h1>
+          </header>
+
+          <section className="mt-4 rounded-2xl border border-[#d8c9b5] bg-[#e9dfd0] p-4 text-left shadow-[inset_0_1px_0_rgba(255,255,255,0.7)]">
+            <h2 className="text-lg font-black text-[#263238]">How to play</h2>
+            <ol className="mt-2 space-y-1 text-sm font-medium leading-5 text-[#5f6868]">
+              <li>Create a room or join your friends.</li>
+              <li>Share clues and find your team&apos;s words.</li>
+            </ol>
+          </section>
+
+          <form onSubmit={onSubmit} className="mt-4 space-y-3">
+            <label
+              htmlFor="guestName"
+              className="block text-sm font-bold text-[#6f6256]"
+            >
+              Enter your nickname
+            </label>
+            <input
+              id="guestName"
+              value={guestName}
+              onChange={(event) => onGuestNameChange(event.target.value)}
+              placeholder="Nickname"
+              maxLength={24}
+              autoComplete="nickname"
+              className="w-full rounded-xl border border-[#bda98f] bg-[#fffaf2] px-3 py-2.5 text-base text-[#263238] placeholder:text-[#8b8177] outline-none focus:border-[#b86b52] focus:ring-2 focus:ring-[#b86b52]/20"
+            />
+            <button
+              type="submit"
+              disabled={loading || guestName.trim().length < 2}
+              className="w-full rounded-xl border border-[#a92d1d] bg-[#c7432c] px-3 py-2.5 text-base font-bold text-white shadow-[0_3px_0_#8f2417] transition hover:bg-[#b93421] active:translate-y-0.5 active:shadow-[0_2px_0_#8f2417] disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {loading ? "Entering..." : "Enter Lobby"}
+            </button>
+          </form>
+        </main>
+      </div>
+    </PageContainer>
+  );
+}
+
 export function HomePage() {
   const { user, loading, error, loginWithGuest, logoutGuest } =
     useAuthContext();
@@ -388,53 +452,12 @@ export function HomePage() {
 
   if (!loading && !error && !user) {
     return (
-      <PageContainer>
-        <div className="flex min-h-[100dvh] w-full items-center justify-center bg-[#273238] px-3 py-4 sm:px-6">
-          <main className="w-full max-w-md rounded-[28px] border border-[#d8c9b5] bg-[#f4ecdf] px-4 py-5 text-[#263238] shadow-[0_16px_40px_rgba(25,29,32,0.3)] sm:px-6 sm:py-6">
-            <header className="text-center">
-              <p className="text-[10px] font-black uppercase tracking-[0.24em] text-[#a84b36]">
-                REAL-TIME WORD GAME
-              </p>
-              <h1 className="mt-1 text-4xl font-black tracking-[-0.05em] text-[#263238]">
-                Words
-              </h1>
-            </header>
-
-            <section className="mt-4 rounded-2xl border border-[#d8c9b5] bg-[#e9dfd0] p-4 text-left shadow-[inset_0_1px_0_rgba(255,255,255,0.7)]">
-              <h2 className="text-lg font-black text-[#263238]">How to play</h2>
-              <ol className="mt-2 space-y-1 text-sm font-medium leading-5 text-[#5f6868]">
-                <li>Create a room or join your friends.</li>
-                <li>Share clues and find your team&apos;s words.</li>
-              </ol>
-            </section>
-
-            <form onSubmit={submitGuestLogin} className="mt-4 space-y-3">
-              <label
-                htmlFor="guestName"
-                className="block text-sm font-bold text-[#6f6256]"
-              >
-                Enter your nickname
-              </label>
-              <input
-                id="guestName"
-                value={guestName}
-                onChange={(event) => setGuestName(event.target.value)}
-                placeholder="Nickname"
-                maxLength={24}
-                autoComplete="nickname"
-                className="w-full rounded-xl border border-[#bda98f] bg-[#fffaf2] px-3 py-2.5 text-base text-[#263238] placeholder:text-[#8b8177] outline-none focus:border-[#b86b52] focus:ring-2 focus:ring-[#b86b52]/20"
-              />
-              <button
-                type="submit"
-                disabled={loading || guestName.trim().length < 2}
-                className="w-full rounded-xl border border-[#a92d1d] bg-[#c7432c] px-3 py-2.5 text-base font-bold text-white shadow-[0_3px_0_#8f2417] transition hover:bg-[#b93421] active:translate-y-0.5 active:shadow-[0_2px_0_#8f2417] disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                {loading ? "Entering..." : "Enter Lobby"}
-              </button>
-            </form>
-          </main>
-        </div>
-      </PageContainer>
+      <GuestEntryPanel
+        guestName={guestName}
+        loading={loading}
+        onGuestNameChange={setGuestName}
+        onSubmit={submitGuestLogin}
+      />
     );
   }
 

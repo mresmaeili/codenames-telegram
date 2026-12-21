@@ -35,13 +35,12 @@ interface GameLogRound {
 }
 
 function formatTimer(seconds: number): string {
-  const sign = seconds < 0 ? "-" : "";
-  const absoluteSeconds = Math.abs(seconds);
-  const minutes = Math.floor(absoluteSeconds / 60)
+  const clampedSeconds = Number.isFinite(seconds) ? Math.max(0, seconds) : 0;
+  const minutes = Math.floor(clampedSeconds / 60)
     .toString()
     .padStart(2, "0");
-  const remainingSeconds = (absoluteSeconds % 60).toString().padStart(2, "0");
-  return `${sign}${minutes}:${remainingSeconds}`;
+  const remainingSeconds = (clampedSeconds % 60).toString().padStart(2, "0");
+  return `${minutes}:${remainingSeconds}`;
 }
 
 function groupRounds(entries: GameLogEntry[]): GameLogRound[] {
@@ -92,15 +91,17 @@ export function GameLog({
       <div className="border-b border-white/10 pb-0.5 text-center text-[9px] font-semibold uppercase tracking-[0.16em] text-white/60">
         Game log
       </div>
-      {previewTimerDuration && previewSecondsRemaining !== null ? (
-        <div
-          className={`mt-0.5 rounded-md border px-1 py-0 text-center ${previewSecondsRemaining < 0 ? "border-[#ff8f82] bg-[#b9362b] text-white" : "border-[#ffe39a] bg-[#d8b65c] text-[#20160b]"}`}
-        >
-          <div className="font-digital text-[clamp(0.7rem,2.5vw,0.85rem)] font-normal leading-none tracking-tight">
-            {formatTimer(previewSecondsRemaining)}
+      <div className="mt-0.5 h-5 shrink-0">
+        {previewTimerDuration && previewSecondsRemaining !== null ? (
+          <div
+            className={`flex h-full items-center justify-center rounded-md border px-1 py-0 text-center leading-none tabular-nums ${previewSecondsRemaining === 0 ? "border-[#ff8f82] bg-[#b9362b] text-white" : "border-[#ffe39a] bg-[#d8b65c] text-[#20160b]"}`}
+          >
+            <div className="font-digital tabular-nums text-[clamp(0.7rem,2.5vw,0.85rem)] font-normal leading-none tracking-tight">
+              {formatTimer(previewSecondsRemaining)}
+            </div>
           </div>
-        </div>
-      ) : null}
+        ) : null}
+      </div>
       <div
         ref={logScrollRef}
         className="game-log-scrollbar -mr-1.5 mt-1 min-h-0 flex-1 space-y-1 overflow-x-hidden overflow-y-scroll overscroll-contain text-left text-[9px] text-white/80"
@@ -148,7 +149,7 @@ export function GameLog({
                       />
                     </span>
                     <span
-                      className={`absolute top-full max-w-9 truncate rounded-sm px-0.5 text-[5px] font-normal leading-tight text-white ${teamColor.name}`}
+                      className={`absolute left-1/2 top-full z-20 min-w-12 max-w-16 overflow-hidden text-ellipsis whitespace-nowrap rounded-sm px-2 text-center text-[5px] font-normal leading-tight text-white ${teamColor.name}`}
                     >
                       {hintPlayer?.displayName ?? round.hint.team}
                     </span>
@@ -161,7 +162,7 @@ export function GameLog({
                     >
                       {round.hint.word}
                     </span>
-                    <span className="font-persian flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 border-white bg-white text-[10px] font-extrabold leading-none text-[#15191c] shadow-[0_2px_3px_rgba(0,0,0,0.3)]">
+                    <span className="font-persian flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 border-white bg-white text-[10px] font-extrabold leading-none tabular-nums text-[#15191c] shadow-[0_2px_3px_rgba(0,0,0,0.3)]">
                       {round.hint.number}
                     </span>
                   </div>
@@ -206,7 +207,7 @@ export function GameLog({
                               />
                             </span>
                             <span
-                              className={`-mt-px max-w-10 truncate rounded-sm px-0.5 text-[6px] font-semibold leading-none text-white ${guessNameColor}`}
+                              className={`relative z-20 mt-1 min-w-12 max-w-16 self-start overflow-hidden text-ellipsis whitespace-nowrap rounded-sm px-2 text-center text-[6px] font-semibold leading-[7px] text-white ${guessNameColor}`}
                             >
                               {guessPlayer?.displayName ?? "Player"}
                             </span>
@@ -251,7 +252,7 @@ export function GameLog({
                               />
                             </span>
                             <span
-                              className={`-mt-px max-w-10 truncate rounded-sm px-0.5 text-[6px] font-semibold leading-none text-white ${passNameColor}`}
+                              className={`relative z-20 mt-1 min-w-12 max-w-16 self-start overflow-hidden text-ellipsis whitespace-nowrap rounded-sm px-2 text-center text-[6px] font-semibold leading-[7px] text-white ${passNameColor}`}
                             >
                               {passPlayer?.displayName ?? "Player"}
                             </span>

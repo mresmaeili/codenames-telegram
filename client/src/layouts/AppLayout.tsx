@@ -24,8 +24,8 @@ function PopupRenderer() {
 export function AppLayout({ children }: PropsWithChildren) {
   return (
     <HeaderPopupProvider>
-      <div className="min-h-screen bg-(--app-bg) text-(--app-text)">
-        <div className="flex min-h-screen flex-col overflow-hidden">
+      <div className="min-h-dvh bg-(--app-bg) text-(--app-text)">
+        <div className="flex min-h-dvh flex-col overflow-hidden">
           {/* Render popup outside the header so fixed centering works correctly */}
           <PopupRenderer />
 

@@ -9,6 +9,7 @@ import {
   createGuestUser,
 } from "./auth.service.js";
 import { UserModel } from "../models/user.model.js";
+import { env } from "../config/env.js";
 
 function buildInitData(userId: number, firstName: string): string {
   const params = new URLSearchParams({
@@ -173,5 +174,27 @@ test("guest sessions persist, authenticate without Telegram, and reject tamperin
     UserModel.findOne = originalFindOne;
     if (originalSecret === undefined) delete process.env.GUEST_AUTH_SECRET;
     else process.env.GUEST_AUTH_SECRET = originalSecret;
+  }
+});
+
+test("guest token authentication has no production secret fallback", () => {
+  const originalNodeEnvironment = env.NODE_ENV;
+  const originalSecret = process.env.GUEST_AUTH_SECRET;
+  const originalBotToken = process.env.TELEGRAM_BOT_TOKEN;
+  env.NODE_ENV = "production";
+  delete process.env.GUEST_AUTH_SECRET;
+  delete process.env.TELEGRAM_BOT_TOKEN;
+
+  try {
+    assert.throws(
+      () => authenticateGuestToken("unsigned-token"),
+      /requires GUEST_AUTH_SECRET/i,
+    );
+  } finally {
+    env.NODE_ENV = originalNodeEnvironment;
+    if (originalSecret === undefined) delete process.env.GUEST_AUTH_SECRET;
+    else process.env.GUEST_AUTH_SECRET = originalSecret;
+    if (originalBotToken === undefined) delete process.env.TELEGRAM_BOT_TOKEN;
+    else process.env.TELEGRAM_BOT_TOKEN = originalBotToken;
   }
 });

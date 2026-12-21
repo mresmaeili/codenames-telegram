@@ -6,11 +6,21 @@ import { revealCard, selectCard } from "../services/game-command.service.js";
 import {
   gameBelongsToRoom,
   getActorTelegramId,
+  hasTurnTimerExpired,
 } from "./room.socket.helpers.js";
+import {
+  getCurrentMaskedSnapshot,
+  getMutationErrorCode,
+  hasMutationMetadata,
+  StaleStateError,
+} from "./mutation-errors.js";
+import { serializeRoomMutation } from "../utils/room-mutation-queue.js";
 import type { Room } from "../../../shared/src/types/room.js";
 import type { GameSelectInputPayload } from "../../../shared/src/types/socket.js";
 
-type GameActionAcknowledgement = (error?: { message: string }) => void;
+type GameActionAcknowledgement = (
+  error?: { code?: string; message: string; snapshot?: unknown },
+) => void;
 type EmitGameState = (
   io: SocketIOServer,
   roomCode: string,
@@ -34,43 +44,49 @@ export function registerGameSelectSocketHandler(
           typeof payload.gameId !== "string" ||
           typeof payload.roomCode !== "string" ||
           typeof payload.telegramId !== "number" ||
-          typeof payload.cardId !== "string"
+          typeof payload.cardId !== "string" ||
+          !hasMutationMetadata(payload)
         ) {
           socket.emit("game:error", { message: "Invalid selection payload." });
           return;
         }
 
-        const game = await gameRepository.findById(payload.gameId);
+        await serializeRoomMutation(payload.roomCode, payload.actionId as string, async () => {
+        const game = await gameRepository.findById(payload.gameId as string);
         if (!game) {
-          socket.emit("game:error", { message: "Game not found." });
-          return;
+          throw new Error("Game not found.");
+        }
+        if (
+          game.stateVersion !== payload.expectedVersion ||
+          game.turnId !== payload.turnId
+        ) {
+          throw new StaleStateError();
         }
 
         const room = await RoomModel.findOne({
-          roomCode: payload.roomCode.toUpperCase(),
+          roomCode: (payload.roomCode as string).toUpperCase(),
         }).exec();
         if (!room) {
-          socket.emit("game:error", { message: "Room not found." });
-          return;
+          throw new Error("Room not found.");
         }
         if (!gameBelongsToRoom(game, room)) {
-          socket.emit("game:error", {
-            message: "Game does not belong to this room.",
-          });
-          return;
+          throw new Error("Game does not belong to this room.");
+        }
+        if (hasTurnTimerExpired(game, room)) {
+          throw new Error("The turn timer has expired.");
         }
 
         const actorTelegramId = getActorTelegramId(socket, payload.telegramId);
         if (payload.confirm === true) {
           const result = await revealCard({
-            gameId: payload.gameId,
-            roomCode: payload.roomCode,
+            gameId: payload.gameId as string,
+            roomCode: payload.roomCode as string,
             telegramId: actorTelegramId,
-            cardId: payload.cardId,
+            cardId: payload.cardId as string,
           });
           await emitGameState(
             io,
-            payload.roomCode.toUpperCase(),
+            (payload.roomCode as string).toUpperCase(),
             result.room as unknown as Room,
             result.game,
           );
@@ -80,23 +96,23 @@ export function registerGameSelectSocketHandler(
 
         if (payload.confirm === false) {
           const selectedResult = await selectCard({
-            gameId: payload.gameId,
-            roomCode: payload.roomCode,
+            gameId: payload.gameId as string,
+            roomCode: payload.roomCode as string,
             telegramId: actorTelegramId,
-            cardId: payload.cardId,
+            cardId: payload.cardId as string,
           });
           const selectedPlayerId = room.players.find(
             (player) => player.telegramId === actorTelegramId,
           )?.userId;
           await emitGameState(
             io,
-            payload.roomCode.toUpperCase(),
+            (payload.roomCode as string).toUpperCase(),
             selectedResult.room as unknown as Room,
             selectedResult.game,
           );
           if (selectedPlayerId) {
-            io.to(payload.roomCode.toUpperCase()).emit("game:selection", {
-              gameId: payload.gameId,
+            io.to((payload.roomCode as string).toUpperCase()).emit("game:selection", {
+              gameId: payload.gameId as string,
               stateVersion: selectedResult.game.stateVersion ?? 0,
               cardId: payload.cardId,
               playerId: selectedPlayerId,
@@ -110,11 +126,18 @@ export function registerGameSelectSocketHandler(
           acknowledge?.();
           return;
         }
+        });
       } catch (error) {
         const message =
           error instanceof Error ? error.message : "Unable to select card.";
-        acknowledge?.({ message });
-        socket.emit("game:error", { message });
+        const code = getMutationErrorCode(error);
+        const snapshot = await getCurrentMaskedSnapshot(
+          socket,
+          payload.gameId,
+          payload.telegramId,
+        );
+        acknowledge?.({ code, message, snapshot });
+        socket.emit("game:error", { code, message, snapshot });
       }
     },
   );

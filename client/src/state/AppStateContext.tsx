@@ -8,7 +8,7 @@ import {
 } from "react";
 
 import { subscribeSocketLifecycle } from "@/socket/client";
-import { setSocketConnected, setSocketReconnecting } from "@/state/appActions";
+import { setSocketConnectionState } from "@/state/appActions";
 
 import {
   appReducer,
@@ -30,9 +30,8 @@ function SocketStateBridge() {
   const { dispatch } = useAppState();
 
   useEffect(() => {
-    const unsubscribe = subscribeSocketLifecycle((connected, reconnecting) => {
-      dispatch(setSocketConnected(connected));
-      dispatch(setSocketReconnecting(reconnecting));
+    const unsubscribe = subscribeSocketLifecycle((connectionState) => {
+      dispatch(setSocketConnectionState(connectionState));
     });
 
     return unsubscribe;

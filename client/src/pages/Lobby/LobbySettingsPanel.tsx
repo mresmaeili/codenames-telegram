@@ -28,6 +28,51 @@ export function LobbySettingsPanel({
   onOpenWordPackSettings,
   onOpenThemeSettings,
 }: LobbySettingsPanelProps) {
+  const themeName =
+    settingsForm.theme === "persian"
+      ? "Persian"
+      : settingsForm.theme === "meme"
+        ? "Meme"
+        : "Classic";
+  const languageName =
+    settingsForm.language === "en"
+      ? "English"
+      : settingsForm.language === "fa"
+        ? "Farsi"
+        : settingsForm.language === "es"
+          ? "Spanish"
+          : "Hebrew";
+  const wordPackName =
+    settingsForm.wordPack === "classic"
+      ? "Classic"
+      : settingsForm.wordPack === "party"
+        ? "Party"
+        : "Custom";
+  const timerSummary =
+    settingsForm.timer === "none"
+      ? "Timer off"
+      : `${settingsForm.spymasterTimer}s / ${settingsForm.operativeTimer}s`;
+
+  if (!isOwner) {
+    return (
+      <div
+        id="lobby-settings"
+        className="lobby-settings-summary mt-2 rounded-xl border border-white/15 bg-white/5 px-3 py-2"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="shrink-0 text-[10px] font-black uppercase tracking-[0.16em] text-white/60">
+            Game settings
+          </h2>
+          <div className="flex min-w-0 flex-wrap justify-end gap-x-2 text-[10px] font-semibold text-white/80">
+            <span>{themeName}</span>
+            <span>{languageName} / {wordPackName}</span>
+            <span>{timerSummary}</span>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
       id="lobby-settings"
@@ -47,11 +92,7 @@ export function LobbySettingsPanel({
             Theme
           </span>
           <span className="mt-1 block text-base font-black">
-            {settingsForm.theme === "persian"
-              ? "Persian"
-              : settingsForm.theme === "meme"
-                ? "Meme"
-                : "Classic"}
+            {themeName}
           </span>
         </button>
         <button
@@ -80,19 +121,7 @@ export function LobbySettingsPanel({
               Word packs & language
             </div>
             <div className="mt-1 text-base font-black">
-              {settingsForm.language === "en"
-                ? "English"
-                : settingsForm.language === "fa"
-                  ? "Farsi"
-                  : settingsForm.language === "es"
-                    ? "Spanish"
-                    : "Hebrew"}{" "}
-              /{" "}
-              {settingsForm.wordPack === "classic"
-                ? "Classic"
-                : settingsForm.wordPack === "party"
-                  ? "Party"
-                  : "Custom"}
+              {languageName} / {wordPackName}
             </div>
           </div>
         </button>
@@ -113,9 +142,7 @@ export function LobbySettingsPanel({
               Timer
             </div>
             <div className="mt-1 text-base font-black">
-              {settingsForm.timer === "none"
-                ? "OFF"
-                : `${settingsForm.spymasterTimer}s / ${settingsForm.operativeTimer}s`}
+              {settingsForm.timer === "none" ? "OFF" : timerSummary}
             </div>
           </div>
         </button>

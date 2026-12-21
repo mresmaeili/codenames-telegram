@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { buildGameBoard, buildGameView } from "./game.service.js";
+import { applyGameCompletion } from "./win-condition.service.js";
+import type { Card } from "../../../shared/src/types/game.js";
 import { DEFAULT_FARSI_WORDS } from "./word.service.js";
 import {
   PERSIAN_CHARACTER_POOL,
@@ -132,41 +134,6 @@ test("buildGameView reveals the full board to operatives after game completion",
     { word: "bravo", color: "blue" as const, revealed: true },
   ];
 
-  test("buildGameView reveals the complete key to operatives after the game finishes", () => {
-    const board = [
-      { word: "alpha", color: "red" as const, revealed: false },
-      { word: "bravo", color: "neutral" as const, revealed: true },
-    ];
-
-    const view = buildGameView({
-      id: "game-1",
-      roomId: "room-1",
-      stateVersion: 1,
-      status: "finished",
-      board,
-      startingTeam: "red",
-      currentTurn: "red",
-      remainingGuesses: 0,
-      currentHintWord: null,
-      currentHintNumber: null,
-      hintSubmittedAt: null,
-      hintHistory: [],
-      selectedCardId: null,
-      selectedByPlayerId: null,
-      selectedAt: null,
-      winningTeam: "red",
-      completionReason: "all-red-cards-revealed",
-      completedAt: new Date("2024-01-01T00:00:00.000Z"),
-      createdAt: new Date("2024-01-01T00:00:00.000Z"),
-      updatedAt: new Date("2024-01-01T00:00:00.000Z"),
-      role: "operative",
-    });
-
-    assert.deepEqual(view.board, [
-      { word: "alpha", color: "red", revealed: false },
-      { word: "bravo", color: "neutral", revealed: true },
-    ]);
-  });
   const finishedView = buildGameView({
     roomId: "room-1",
     stateVersion: 0,
@@ -194,6 +161,61 @@ test("buildGameView reveals the full board to operatives after game completion",
     { word: "alpha", revealed: false, color: "red" },
     { word: "bravo", revealed: true, color: "blue" },
   ]);
+});
+
+test("revealing the opponent's last card awards them the win and reveals all colors", () => {
+  const board: Card[] = [
+    { word: "red-last", color: "red", revealed: false },
+    { word: "blue-last", color: "blue", revealed: true },
+  ];
+  const completion = applyGameCompletion({
+    game: {
+      status: "active",
+      currentTurn: "red",
+      startingTeam: "red",
+      remainingGuesses: 1,
+      currentHintWord: "clue",
+      currentHintNumber: 1,
+      hintSubmittedAt: new Date("2026-01-01T00:00:00.000Z"),
+      board,
+      selectedCardId: null,
+      selectedByPlayerId: null,
+      selectedAt: null,
+      winningTeam: null,
+      completionReason: null,
+      completedAt: null,
+    },
+  });
+
+  assert.equal(completion.completed, true);
+  assert.equal(completion.game.winningTeam, "blue");
+  assert.equal(completion.game.completionReason, "all-blue-cards-revealed");
+
+  for (const role of ["operative", "spymaster"] as const) {
+    const view = buildGameView({
+      roomId: "room-1",
+      stateVersion: 1,
+      status: "finished",
+      board: completion.game.board as Card[],
+      startingTeam: "red",
+      currentTurn: "red",
+      remainingGuesses: 0,
+      currentHintWord: null,
+      currentHintNumber: null,
+      hintSubmittedAt: null,
+      hintHistory: [],
+      selectedCardId: null,
+      selectedByPlayerId: null,
+      selectedAt: null,
+      winningTeam: completion.game.winningTeam,
+      completionReason: completion.game.completionReason,
+      completedAt: completion.game.completedAt,
+      createdAt: new Date("2026-01-01T00:00:00.000Z"),
+      updatedAt: new Date("2026-01-01T00:00:00.000Z"),
+      role,
+    });
+    assert.ok(view.board.every((card) => card.color !== null));
+  }
 });
 
 test("buildGameBoard creates 25 unique cards with the expected color distribution when red starts", () => {

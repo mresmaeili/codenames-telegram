@@ -35,6 +35,7 @@ export interface RoomSettings {
 
 export interface Room {
   id?: string;
+  stateVersion: number;
   roomCode: string;
   ownerId: number;
   ownerIds: number[];

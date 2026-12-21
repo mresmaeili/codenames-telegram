@@ -14,6 +14,20 @@ import { debugLog } from "@/lib/debug";
 import "@/styles/index.css";
 
 async function bootstrap() {
+  const prototypeMode =
+    import.meta.env.DEV &&
+    new URLSearchParams(window.location.search).get("prototype") === "1";
+
+  if (prototypeMode) {
+    const { PrototypeApp } = await import("@/prototype/PrototypeApp");
+    ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
+      <React.StrictMode>
+        <PrototypeApp />
+      </React.StrictMode>,
+    );
+    return;
+  }
+
   const devMode = isDevModeEnabled();
 
   if (devMode) {

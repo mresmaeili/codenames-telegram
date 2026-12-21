@@ -5,6 +5,7 @@ import type {
   GamePassPayload,
   GameSelectPayload,
 } from "@/../shared/src/types/socket";
+import { useRef } from "react";
 
 interface UseGameActionsInput {
   socket: Socket | null;
@@ -41,6 +42,28 @@ export function useGameActions({
   setSelectedHintCardIds,
   onGameUpdated,
 }: UseGameActionsInput) {
+  const pendingRef = useRef(new Set<string>());
+
+  function beginAction(actionId: string): (() => void) | null {
+    if (pendingRef.current.size > 0) return null;
+    pendingRef.current.add(actionId);
+    const timeout = window.setTimeout(() => {
+      pendingRef.current.delete(actionId);
+    }, 10000);
+    return () => {
+      window.clearTimeout(timeout);
+      pendingRef.current.delete(actionId);
+    };
+  }
+
+  function mutationMetadata() {
+    return {
+      expectedVersion: game?.stateVersion ?? 0,
+      actionId: crypto.randomUUID(),
+      turnId: game?.turnId ?? "",
+    };
+  }
+
   function emitError(): void {
     setHintMessage("Socket connection is unavailable.");
   }
@@ -58,16 +81,21 @@ export function useGameActions({
       return;
     }
 
+    const metadata = mutationMetadata();
+    const finish = beginAction(metadata.actionId);
+    if (!finish) return;
     setHintSubmitting(true);
     setHintMessage(null);
     const payload: GameHintPayload = {
       gameId: game.id ?? game.roomId,
       roomCode: roomCode.toUpperCase(),
       telegramId,
+      ...metadata,
       word: word.trim(),
       number,
     };
     socket.emit("game:hint", payload, (error?: { message?: string }) => {
+      finish();
       setHintSubmitting(false);
       if (error?.message) {
         setHintMessage(error.message);
@@ -88,14 +116,19 @@ export function useGameActions({
       return;
     }
 
+    const metadata = mutationMetadata();
     const payload: GameSelectPayload = {
       gameId: game.id ?? game.roomId,
       roomCode: roomCode.toUpperCase(),
       telegramId,
+      ...metadata,
       cardId: String(cardIndex),
       confirm: false,
     };
+    const finish = beginAction(metadata.actionId);
+    if (!finish) return;
     socket.emit("game:select", payload, (error?: { message?: string }) => {
+      finish();
       if (!error?.message) return;
       setHintMessage(error.message);
       void onGameUpdated?.();
@@ -112,14 +145,19 @@ export function useGameActions({
       return;
     }
 
+    const metadata = mutationMetadata();
     const payload: GameSelectPayload = {
       gameId: game.id ?? game.roomId,
       roomCode: roomCode.toUpperCase(),
       telegramId,
+      ...metadata,
       cardId: selectedCardId,
       confirm: true,
     };
+    const finish = beginAction(metadata.actionId);
+    if (!finish) return;
     socket.emit("game:select", payload, (error?: { message?: string }) => {
+      finish();
       if (error?.message) {
         setHintMessage(error.message);
         return;
@@ -130,7 +168,13 @@ export function useGameActions({
   }
 
   function passTurn(): void {
-    if (!game || telegramId === undefined || !canPassTurn || hintSubmitting) {
+    if (
+      !game ||
+      telegramId === undefined ||
+      !canPassTurn ||
+      hintSubmitting ||
+      secondsRemaining === 0
+    ) {
       return;
     }
     if (!socket) {
@@ -138,31 +182,48 @@ export function useGameActions({
       return;
     }
 
+    const metadata = mutationMetadata();
     const payload: GamePassPayload = {
       gameId: game.id ?? game.roomId,
       roomCode: roomCode.toUpperCase(),
       telegramId,
+      ...metadata,
       timeout: secondsRemaining !== null && secondsRemaining <= 0,
     };
+    const finish = beginAction(payload.actionId);
+    if (!finish) return;
     socket.emit("game:pass", payload, (error?: { message?: string }) => {
+      finish();
       if (error?.message) setHintMessage(error.message);
     });
   }
 
   function takeTurn(): void {
-    if (!game || telegramId === undefined || !canTakeTurn) return;
+    if (
+      !game ||
+      telegramId === undefined ||
+      !canTakeTurn ||
+      secondsRemaining === 0
+    ) {
+      return;
+    }
     if (!socket) {
       emitError();
       return;
     }
 
+    const metadata = mutationMetadata();
     const payload: GamePassPayload = {
       gameId: game.id ?? game.roomId,
       roomCode: roomCode.toUpperCase(),
       telegramId,
+      ...metadata,
       timeout: true,
     };
+    const finish = beginAction(payload.actionId);
+    if (!finish) return;
     socket.emit("game:pass", payload, (error?: { message?: string }) => {
+      finish();
       if (error?.message) setHintMessage(error.message);
     });
   }

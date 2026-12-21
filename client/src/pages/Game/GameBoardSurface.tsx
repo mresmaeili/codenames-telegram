@@ -11,6 +11,7 @@ interface GameBoardSurfaceProps {
   selectedHintCardIds: Set<number>;
   onToggleHintCard?: (cardIndex: number) => void;
   hideWords: boolean;
+  revealAllWords?: boolean;
   selectedPlayersByCard: Record<number, Room["players"]>;
   ownerIds: number[];
   wrongCardIndex: number | null;
@@ -26,13 +27,14 @@ export function GameBoardSurface({
   selectedHintCardIds,
   onToggleHintCard,
   hideWords,
+  revealAllWords,
   selectedPlayersByCard,
   ownerIds,
   wrongCardIndex,
   cardFeedback,
 }: GameBoardSurfaceProps) {
   return (
-    <div>
+    <div className="h-full min-h-0">
       <BoardGrid
         cards={game.board}
         theme={game.theme}
@@ -48,7 +50,7 @@ export function GameBoardSurface({
         onToggleHintCard={
           game.status === "active" ? onToggleHintCard : undefined
         }
-        revealAllWords={game.status === "finished"}
+        revealAllWords={revealAllWords ?? game.status === "finished"}
         hideWords={hideWords}
         selectedPlayersByCard={selectedPlayersByCard}
         ownerIds={ownerIds}

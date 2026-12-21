@@ -75,14 +75,6 @@ export function SpymasterCard({
     }
     wasRevealedRef.current = revealed;
   }, [revealed, theme, word]);
-  const wordLengthClass =
-    word.length >= 14
-      ? "text-[clamp(0.52rem,1.9vw,0.76rem)]"
-      : word.length >= 11
-        ? "text-[clamp(0.62rem,2.25vw,0.9rem)]"
-        : word.length >= 8
-          ? "text-[clamp(0.7rem,2.6vw,1rem)]"
-          : "text-[clamp(0.8rem,3vw,1.25rem)]";
   const card = (
     <div
       className={`game-card-surface game-card-theme-${theme ?? "classic"} relative flex aspect-square items-center justify-center rounded-[7px] border ${selected ? "game-card-spymaster-selected border-[#76f21b]" : tileStyle.tile} shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3),0_5px_10px_rgba(0,0,0,0.24)] transition duration-200 ease-out ${revealed ? "opacity-90 animate-reveal-card" : ""}`}
@@ -143,15 +135,13 @@ export function SpymasterCard({
             )}
           </div>
         ) : null}
-        {(!revealed || showRevealedWord) && (
-          <span
-            dir="rtl"
-            lang="fa"
-            className={`game-card-label max-w-full whitespace-nowrap text-center font-persian ${tileStyle.label} ${wordLengthClass} overflow-hidden font-bold uppercase leading-[1.05] tracking-[0.01em]`}
-          >
-            {word}
-          </span>
-        )}
+        <span
+          dir="rtl"
+          lang="fa"
+          className={`game-card-label max-w-full text-center font-persian ${tileStyle.label} text-[9.5px] font-bold uppercase leading-tight tracking-tight sm:text-xs`}
+        >
+          {word}
+        </span>
       </div>
       {revealed && revealAsset ? (
         <div

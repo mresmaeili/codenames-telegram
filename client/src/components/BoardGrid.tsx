@@ -73,57 +73,63 @@ export function BoardGrid({
   const [revealedWordAnimationDirections, setRevealedWordAnimationDirections] =
     useState<Record<number, "open" | "close">>({});
   return (
-    <div className="grid grid-cols-5 gap-1 sm:gap-1.5 lg:gap-2">
+    <div className="grid h-full min-h-0 grid-cols-5 grid-rows-5 gap-1 sm:gap-1.5 lg:gap-2">
       {cards.map((card, index) => {
         if (role === "spymaster") {
           const spymasterCard = card as SpymasterCardModel;
           const canSelectHintCard =
             !spymasterCard.revealed && spymasterCard.color === hintTeam;
           return (
-            <SpymasterCard
+            <div
               key={`${spymasterCard.word}-${index}`}
-              word={spymasterCard.word}
-              color={spymasterCard.color}
-              revealed={spymasterCard.revealed}
-              showRevealedWord={visibleRevealedWords.has(index)}
-              revealAnimationKey={revealedWordAnimations[index] ?? 0}
-              revealAnimationDirection={revealedWordAnimationDirections[index]}
-              revealAsset={
-                spymasterCard.revealed
-                  ? revealAssetForTheme(theme, spymasterCard.color, index)
-                  : null
-              }
-              theme={theme}
-              selectedPlayers={selectedPlayersByCard[index] ?? []}
-              ownerIds={ownerIds}
-              selected={canSelectHintCard && selectedHintCardIds.has(index)}
-              onClick={
-                spymasterCard.revealed
-                  ? () => {
-                      const isWordVisible = visibleRevealedWords.has(index);
-                      setVisibleRevealedWords((current) => {
-                        const next = new Set(current);
-                        if (isWordVisible) next.delete(index);
-                        else next.add(index);
-                        return next;
-                      });
-                      setRevealedWordAnimations((current) => ({
-                        ...current,
-                        [index]: (current[index] ?? 0) + 1,
-                      }));
-                      setRevealedWordAnimationDirections((current) => ({
-                        ...current,
-                        [index]: isWordVisible ? "close" : "open",
-                      }));
-                    }
-                  : canSelectHintCard && onToggleHintCard
+              className="relative"
+            >
+              <SpymasterCard
+                word={spymasterCard.word}
+                color={spymasterCard.color}
+                revealed={spymasterCard.revealed}
+                showRevealedWord={visibleRevealedWords.has(index)}
+                revealAnimationKey={revealedWordAnimations[index] ?? 0}
+                revealAnimationDirection={
+                  revealedWordAnimationDirections[index]
+                }
+                revealAsset={
+                  spymasterCard.revealed
+                    ? revealAssetForTheme(theme, spymasterCard.color, index)
+                    : null
+                }
+                theme={theme}
+                selectedPlayers={selectedPlayersByCard[index] ?? []}
+                ownerIds={ownerIds}
+                selected={canSelectHintCard && selectedHintCardIds.has(index)}
+                onClick={
+                  spymasterCard.revealed
                     ? () => {
-                        playActionSound("select", theme);
-                        onToggleHintCard(index);
+                        const isWordVisible = visibleRevealedWords.has(index);
+                        setVisibleRevealedWords((current) => {
+                          const next = new Set(current);
+                          if (isWordVisible) next.delete(index);
+                          else next.add(index);
+                          return next;
+                        });
+                        setRevealedWordAnimations((current) => ({
+                          ...current,
+                          [index]: (current[index] ?? 0) + 1,
+                        }));
+                        setRevealedWordAnimationDirections((current) => ({
+                          ...current,
+                          [index]: isWordVisible ? "close" : "open",
+                        }));
                       }
-                    : undefined
-              }
-            />
+                    : canSelectHintCard && onToggleHintCard
+                      ? () => {
+                          playActionSound("select", theme);
+                          onToggleHintCard(index);
+                        }
+                      : undefined
+                }
+              />
+            </div>
           );
         }
 
@@ -179,7 +185,7 @@ export function BoardGrid({
                   }));
                 }
               }}
-              className={`group block w-full touch-manipulation select-none transition duration-200 ease-out active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--app-accent) focus-visible:ring-offset-2 focus-visible:ring-offset-(--app-bg) ${isInteractive || (canToggleRevealedCard && (canSelectCard || revealAllWords)) ? "hover:-translate-y-0.5 hover:shadow-2xl" : "cursor-default"}`}
+              className={`group block w-full touch-manipulation transform-gpu select-none transition-opacity duration-200 ease-out active:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--app-accent) focus-visible:ring-offset-2 focus-visible:ring-offset-(--app-bg) ${isInteractive || (canToggleRevealedCard && (canSelectCard || revealAllWords)) ? "hover:shadow-2xl" : "cursor-default"}`}
               disabled={!isSelectable && !canToggleRevealedCard}
             >
               <BoardCard
@@ -188,10 +194,7 @@ export function BoardGrid({
                 disabled={false}
                 revealPlaceholder={false}
                 revealedColor={publicCard.color}
-                showRevealedWord={
-                  isRevealedWordVisible ||
-                  (revealAllWords && !publicCard.revealed)
-                }
+                showRevealedWord={isRevealedWordVisible}
                 revealAnimationKey={revealedWordAnimations[index] ?? 0}
                 revealAnimationDirection={
                   revealedWordAnimationDirections[index]
@@ -215,13 +218,13 @@ export function BoardGrid({
                   playActionSound("confirm", theme);
                   onConfirmCard?.(index);
                 }}
-                className="game-card-confirm-button absolute -right-1 -top-2 z-10 flex h-8 w-8 touch-manipulation items-center justify-center rounded-full border-2 border-[#b8ff8e] bg-linear-to-b from-[#74e84d] to-[#2db814] shadow-[inset_0_1px_0_rgba(255,255,255,0.42),0_3px_8px_rgba(0,0,0,0.5)] transition-transform duration-150 hover:scale-110 active:scale-90"
+                className="game-card-confirm-button absolute -right-1 -top-2 z-10 flex h-10 w-10 touch-manipulation items-center justify-center rounded-full border-2 border-[#b8ff8e] bg-linear-to-b from-[#74e84d] to-[#2db814] shadow-[inset_0_1px_0_rgba(255,255,255,0.42),0_3px_8px_rgba(0,0,0,0.5)] transition-transform duration-150 hover:scale-110 active:scale-90"
               >
                 <img
                   src={touchCardIcon}
                   alt=""
                   aria-hidden="true"
-                  className="h-7 w-7"
+                  className="h-8 w-8"
                 />
                 <span className="sr-only">Confirm selection</span>
               </button>

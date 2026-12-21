@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 
 import { UserModel, type TelegramUserRecord } from "../models/user.model.js";
+import { env } from "../config/env.js";
 import {
   validate as tmaValidate,
   parse as tmaParse,
@@ -53,6 +54,21 @@ const GUEST_AUTH_TTL_SECONDS = 30 * 86400;
 
 export interface GuestAuthenticatedUser extends AuthenticatedUser {
   guestToken: string;
+}
+
+function getGuestAuthSecret(): string {
+  const configuredSecret = process.env.GUEST_AUTH_SECRET?.trim();
+  const secret =
+    configuredSecret ||
+    (env.NODE_ENV === "production"
+      ? ""
+      : process.env.TELEGRAM_BOT_TOKEN?.trim() || env.GUEST_AUTH_SECRET);
+
+  if (!secret) {
+    throw new Error("Guest authentication requires GUEST_AUTH_SECRET.");
+  }
+
+  return secret;
 }
 
 interface GuestTokenPayload {
@@ -439,6 +455,7 @@ export async function createGuestUser(
     throw new Error("Invalid guest session identifier.");
   }
 
+  const secret = getGuestAuthSecret();
   const payload: GuestTokenPayload = {
     guestId,
     telegramId: guestTelegramId(guestId),
@@ -467,19 +484,11 @@ export async function createGuestUser(
     });
   }
 
-  const secret =
-    process.env.GUEST_AUTH_SECRET ||
-    process.env.TELEGRAM_BOT_TOKEN ||
-    "guest-auth-secret";
   const token = encodeGuestToken(payload, secret);
   return guestUserFromPayload(payload, token);
 }
 
 export function authenticateGuestToken(token: string): GuestAuthenticatedUser {
-  const secret =
-    process.env.GUEST_AUTH_SECRET ||
-    process.env.TELEGRAM_BOT_TOKEN ||
-    "guest-auth-secret";
-  const payload = decodeGuestToken(token, secret);
+  const payload = decodeGuestToken(token, getGuestAuthSecret());
   return guestUserFromPayload(payload, token);
 }

@@ -2,7 +2,7 @@
 
 Server-authoritative Codenames MVP for Telegram with real-time rooms.
 
-Live: https://app.radwebstudio.ir/
+Live: https://words.is-a.bot/
 
 ## Stack
 

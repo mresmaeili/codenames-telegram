@@ -33,7 +33,14 @@ export const roomRepository: RoomRepository = {
   },
 
   async update(id, update) {
-    return RoomModel.findByIdAndUpdate(id, update, { new: true }).exec();
+    return RoomModel.findByIdAndUpdate(
+      id,
+      {
+        ...update,
+        $inc: { ...(update.$inc ?? {}), stateVersion: 1 },
+      },
+      { returnDocument: "after" },
+    ).exec();
   },
 
   async delete(id) {

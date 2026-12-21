@@ -2,6 +2,7 @@ import type { RoomDocument } from "../models/room.model.js";
 import { roomRepository } from "../repositories/room.repository.js";
 import type { Room, RoomPlayer } from "../../../shared/src/types/room.js";
 import { UserModel } from "../models/user.model.js";
+import mongoose from "mongoose";
 
 export interface LobbyRoomSnapshot extends Room {
   id: string;
@@ -19,15 +20,10 @@ async function serializeRoom(room: RoomDocument): Promise<LobbyRoomSnapshot> {
     photoUrl?: string | null;
     ghibliAvatarUrl?: string | null;
   }> = [];
-  try {
+  if (mongoose.connection.readyState === 1 && telegramIds.length > 0) {
     users = await UserModel.find({ telegramId: { $in: telegramIds } })
       .select("telegramId photoUrl ghibliAvatarUrl")
       .exec();
-  } catch (e) {
-    // In test environments the DB may be unavailable; fall back to null photos.
-    // eslint-disable-next-line no-console
-    console.debug("lobby.serializeRoom: user lookup failed", e);
-    users = [];
   }
 
   const photoMap = new Map<
@@ -62,6 +58,7 @@ async function serializeRoom(room: RoomDocument): Promise<LobbyRoomSnapshot> {
 
   return {
     id: room._id.toString(),
+    stateVersion: room.stateVersion ?? 0,
     roomCode: room.roomCode,
     ownerId: Number(room.ownerId),
     ownerIds: (Array.isArray(room.ownerIds)

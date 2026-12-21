@@ -13,12 +13,16 @@ import type {
 import { RoomModel } from "../models/room.model.js";
 import type { RoomDocument } from "../models/room.model.js";
 import type { RoomStatus } from "../../../shared/src/types/room.js";
+import type { Room } from "../../../shared/src/types/room.js";
+import type { GameStateSnapshot } from "../../../shared/src/types/socket.js";
 import type { GameDocument } from "../models/game.model.js";
 import { gameRepository } from "../repositories/game.repository.js";
 import { getWordPoolForGame } from "./word.service.js";
+import { calculateTurnEndsAt } from "../../../shared/src/utils/game-timer.js";
 
 interface CreateGameInput {
   roomCode: string;
+  stateVersion?: number;
 }
 
 interface CreateGameResult {
@@ -100,6 +104,8 @@ export function getRemainingCardCounts(
 
 export function buildGameView(input: {
   id?: string;
+  gameId?: string;
+  turnId?: string;
   roomId: string;
   theme?: Game["theme"];
   stateVersion: number;
@@ -114,6 +120,7 @@ export function buildGameView(input: {
   phase?: Game["phase"];
   phaseStartedAt?: Date | null;
   turnStartedAt?: Date | null;
+  turnEndsAt?: Date | null;
   hintHistory: HintEntry[];
   rounds?: Game["rounds"];
   selectedCardId: string | null;
@@ -130,6 +137,8 @@ export function buildGameView(input: {
   const remainingCardCounts = getRemainingCardCounts(input.board);
   const base = {
     id: input.id,
+    gameId: input.gameId ?? input.id,
+    turnId: input.turnId ?? "",
     roomId: input.roomId,
     theme: input.theme ?? "classic",
     stateVersion: input.stateVersion,
@@ -144,6 +153,7 @@ export function buildGameView(input: {
     phase: input.phase ?? "spymaster",
     phaseStartedAt: input.phaseStartedAt ?? input.turnStartedAt ?? null,
     turnStartedAt: input.turnStartedAt,
+    turnEndsAt: input.turnEndsAt ?? null,
     hintHistory: input.hintHistory,
     rounds: input.rounds ?? [],
     selectedCardId: input.selectedCardId,
@@ -187,6 +197,65 @@ export function buildGameView(input: {
   };
 }
 
+export function projectGameSnapshot(
+  game: GameDocument,
+  room: Room,
+  telegramId: number,
+  roleOverride?: "operative" | "spymaster",
+): GameStateSnapshot {
+  const viewerRole =
+    roleOverride ??
+    room.players.find((player) => player.telegramId === telegramId)?.role ??
+    "operative";
+  const gameView = buildGameView({
+    id: game._id.toString(),
+    gameId: game.gameId ?? game._id.toString(),
+    turnId: game.turnId,
+    roomId: game.roomId,
+    theme: game.theme ?? room.settings.theme ?? "classic",
+    stateVersion: game.stateVersion ?? 0,
+    status: game.status,
+    board: game.board,
+    startingTeam: game.startingTeam,
+    currentTurn: game.currentTurn,
+    remainingGuesses: game.remainingGuesses,
+    currentHintWord: game.currentHintWord ?? null,
+    currentHintNumber: game.currentHintNumber ?? null,
+    hintSubmittedAt: game.hintSubmittedAt ?? null,
+    phase: game.phase ?? (game.currentHintWord ? "operatives" : "spymaster"),
+    phaseStartedAt:
+      game.phaseStartedAt ??
+      game.hintSubmittedAt ??
+      game.turnStartedAt ??
+      game.createdAt,
+    turnStartedAt: game.turnStartedAt ?? game.createdAt,
+    turnEndsAt:
+      game.status === "active"
+        ? (game.turnEndsAt ??
+          calculateTurnEndsAt(game, room.settings) ??
+          null)
+        : null,
+    hintHistory: game.hintHistory ?? [],
+    rounds: game.rounds ?? [],
+    selectedCardId: game.selectedCardId ?? null,
+    selectedByPlayerId: game.selectedByPlayerId ?? null,
+    selectedAt: game.selectedAt ?? null,
+    pendingSelections: game.pendingSelections ?? [],
+    winningTeam: game.winningTeam ?? null,
+    completionReason: game.completionReason ?? null,
+    completedAt: game.completedAt ?? null,
+    createdAt: game.createdAt,
+    updatedAt: game.updatedAt,
+    role: viewerRole,
+  });
+
+  return {
+    room,
+    game: gameView,
+    serverTime: new Date().toISOString(),
+  };
+}
+
 export async function getGameByRoomCode(
   roomCode: string,
   viewerTelegramId?: number,
@@ -212,6 +281,8 @@ export async function getGameByRoomCode(
 
   return buildGameView({
     id: game._id?.toString(),
+    gameId: game.gameId ?? game._id?.toString(),
+    turnId: game.turnId,
     roomId: game.roomId,
     theme: game.theme ?? room.settings.theme ?? "classic",
     stateVersion: game.stateVersion ?? 0,
@@ -226,6 +297,12 @@ export async function getGameByRoomCode(
     phase: game.phase ?? "spymaster",
     phaseStartedAt: game.phaseStartedAt ?? game.turnStartedAt ?? game.createdAt,
     turnStartedAt: game.turnStartedAt ?? game.createdAt,
+    turnEndsAt:
+      game.status === "active"
+        ? (game.turnEndsAt ??
+          calculateTurnEndsAt(game, room.settings) ??
+          null)
+        : null,
     hintHistory: game.hintHistory ?? [],
     rounds: game.rounds ?? [],
     selectedCardId: game.selectedCardId ?? null,
@@ -270,10 +347,19 @@ export async function createGame(
     return { game: existingGame, room };
   }
 
+  const phaseStartedAt = new Date();
+  const initialGameState = {
+    status: "active" as const,
+    phase: "spymaster" as const,
+    phaseStartedAt,
+    turnStartedAt: phaseStartedAt,
+    hintSubmittedAt: null,
+    hintHistory: [],
+  };
   const gamePayload: Partial<Game> = {
     roomId: room._id.toString(),
-    stateVersion: 0,
-    status: "active" as GameStatus,
+    stateVersion: input.stateVersion ?? 0,
+    status: initialGameState.status as GameStatus,
     board,
     startingTeam,
     currentTurn: startingTeam,
@@ -282,9 +368,10 @@ export async function createGame(
     currentHintWord: null,
     currentHintNumber: null,
     hintSubmittedAt: null,
-    phase: "spymaster",
-    phaseStartedAt: new Date(),
-    turnStartedAt: new Date(),
+    phase: initialGameState.phase,
+    phaseStartedAt,
+    turnStartedAt: phaseStartedAt,
+    turnEndsAt: calculateTurnEndsAt(initialGameState, room.settings),
     theme: room.settings.theme ?? "classic",
     hintHistory: [],
     selectedCardId: null,

@@ -123,6 +123,12 @@ const roomSchema = new Schema<RoomDocument>(
       maxlength: 8,
       index: true,
     },
+    stateVersion: {
+      type: Number,
+      required: true,
+      default: 0,
+      min: 0,
+    },
     ownerId: {
       type: Number,
       required: true,
@@ -164,6 +170,12 @@ const roomSchema = new Schema<RoomDocument>(
     optimisticConcurrency: true,
   },
 );
+
+roomSchema.pre("save", function incrementStateVersion() {
+  if (!this.isNew) {
+    this.stateVersion += 1;
+  }
+});
 
 export const RoomModel: Model<RoomDocument> = model<RoomDocument>(
   "Room",

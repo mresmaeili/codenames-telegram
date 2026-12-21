@@ -24,7 +24,7 @@ export function SettingsPopup({
         onClick={onClose}
       />
 
-      <div className="relative w-full max-w-full overflow-y-auto rounded-[26px] border-2 border-white/30 bg-[linear-gradient(180deg,#505050_0%,#252525_100%)] p-3 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.14),0_18px_50px_rgba(0,0,0,0.58)] sm:max-w-xl max-h-[calc(100vh-2rem)] sm:max-h-[calc(100vh-4rem)]">
+      <div className="relative w-full max-w-full overflow-y-auto rounded-[26px] border-2 border-white/30 bg-[linear-gradient(180deg,#505050_0%,#252525_100%)] p-3 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.14),0_18px_50px_rgba(0,0,0,0.58)] sm:max-w-xl max-h-[calc(100dvh-2rem)] sm:max-h-[calc(100dvh-4rem)]">
         <div className="mb-3 flex items-center justify-between gap-3 border-b border-white/15 pb-3">
           <div className="min-w-0">
             <h2 className="truncate text-xl font-black uppercase tracking-tight text-white sm:text-2xl">

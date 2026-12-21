@@ -125,7 +125,7 @@ function TeamRoleSection({
         type="button"
         onClick={() => onAssignmentChange(team, role)}
         disabled={pendingAssignment !== null}
-        className="lobby-join-button mt-2 w-full rounded-full border-2 border-[#b9ff79] bg-linear-to-b from-[#63ee21] to-[#22b900] px-3 py-2 text-sm font-black uppercase tracking-[0.08em] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.5),0_3px_0_#168900] active:bg-[#25b900] hover:brightness-105 touch-manipulation select-none disabled:opacity-60 disabled:cursor-not-allowed"
+        className="lobby-join-button mt-2 min-h-10 w-full rounded-full border-2 border-[#b9ff79] bg-linear-to-b from-[#63ee21] to-[#22b900] px-3 py-2 text-sm font-black uppercase tracking-[0.08em] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.5),0_3px_0_#168900] active:bg-[#25b900] hover:brightness-105 touch-manipulation select-none disabled:opacity-60 disabled:cursor-not-allowed"
         style={{ WebkitUserSelect: "none" }}
       >
         {isPending ? "Joining..." : "Join team"}

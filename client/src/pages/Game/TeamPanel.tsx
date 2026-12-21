@@ -61,8 +61,8 @@ export function TeamPanel({
       >
         Operatives
       </div>
-      <div className="flex items-end justify-center gap-1">
-        <div className="flex items-end justify-center -space-x-2">
+      <div className={`flex ${compact ? "h-9 min-h-9" : "h-10 min-h-10"} items-end justify-center gap-1`}>
+        <div className="flex h-full w-full items-end justify-center -space-x-2">
           {operatives.slice(0, 3).map((player, index) => (
             <button
               key={player.userId}

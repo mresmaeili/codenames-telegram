@@ -18,6 +18,8 @@
     "build": "npm run build --workspace shared && npm run build --workspace server && npm run build --workspace client",
     "preview": "npm run preview --workspace client",
     "test:browser": "node scripts/browser-reconnect-smoke.mjs",
+    "test:layout-shift": "node scripts/layout-shift-audit.mjs",
+    "export:ui-audit": "node scripts/export-ui-audit.mjs",
     "lint": "npm run typecheck --workspace client && npm run typecheck --workspace server",
     "test": "npm run test --workspace server"
   }

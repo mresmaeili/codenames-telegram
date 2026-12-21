@@ -59,7 +59,7 @@ export async function generateGhibliAvatarFromUrl(
           await UserModel.findOneAndUpdate(
             { telegramId },
             { ghibliAvatarUrl: immediateOutput },
-            { new: true },
+            { returnDocument: "after" },
           ).exec();
           return immediateOutput;
         }
@@ -119,7 +119,7 @@ export async function generateGhibliAvatarFromUrl(
       await UserModel.findOneAndUpdate(
         { telegramId },
         { ghibliAvatarUrl: outputUrl },
-        { new: true },
+        { returnDocument: "after" },
       ).exec();
 
       return outputUrl;

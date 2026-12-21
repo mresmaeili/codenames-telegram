@@ -44,7 +44,9 @@ export function LobbyHeaderBar({
           <span aria-hidden="true" className="text-lg">
             👥
           </span>
-          {playerCount}
+          <span className="min-w-[1.25rem] text-center tabular-nums">
+            {playerCount}
+          </span>
         </div>
       </div>
 
@@ -60,7 +62,7 @@ export function LobbyHeaderBar({
         <button
           type="button"
           onClick={onCopyRoomCode}
-          className="ui-control ml-1 flex h-8 w-8 shrink-0 items-center justify-center border border-white/70 bg-white/10 text-xs font-black hover:bg-white/20"
+          className="ui-control ml-1 flex h-10 w-10 shrink-0 items-center justify-center border border-white/70 bg-white/10 text-xs font-black hover:bg-white/20"
           aria-label={`Copy room code ${roomCode}`}
           title="Copy room code"
         >
@@ -75,7 +77,7 @@ export function LobbyHeaderBar({
           type="button"
           onClick={onRefresh}
           disabled={refreshingLobby}
-          className="ui-control flex h-10 w-10 items-center justify-center border-2 border-white/80 bg-white/5 text-xl hover:bg-white/15"
+          className="ui-control flex h-10 w-10 shrink-0 items-center justify-center border-2 border-white/80 bg-white/5 text-xl hover:bg-white/15"
           data-syncing={refreshingLobby}
           aria-label="Refresh lobby"
           title="Sync lobby"
@@ -89,7 +91,7 @@ export function LobbyHeaderBar({
             setSoundEnabled(nextEnabled);
             setSoundEnabledState(nextEnabled);
           }}
-          className="ui-control flex h-10 w-10 items-center justify-center border-2 border-white/80 bg-white/5 text-xl hover:bg-white/15"
+          className="ui-control flex h-10 w-10 shrink-0 items-center justify-center border-2 border-white/80 bg-white/5 text-xl hover:bg-white/15"
           aria-label={soundEnabled ? "Mute sounds" : "Unmute sounds"}
           title={soundEnabled ? "Mute sounds" : "Unmute sounds"}
         >

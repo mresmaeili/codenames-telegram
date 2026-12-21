@@ -5,6 +5,7 @@ import { GameModel } from "../models/game.model.js";
 import { RoomModel } from "../models/room.model.js";
 import { gameRepository } from "../repositories/game.repository.js";
 import { roomRepository } from "../repositories/room.repository.js";
+import { clearGameTimer } from "./room.socket.js";
 import {
   joinRoom,
   updateRoomPlayerAssignment,
@@ -83,7 +84,7 @@ export function registerDevelopmentSocketHandlers(
 
   socket.on("room:populateBots", async (payload: PopulateBotsSocketPayload) => {
     try {
-      if (!env.DEV_MODE && socket.data?.devMode !== true) {
+      if (!env.DEV_MODE) {
         socket.emit("room:error", {
           message: "Bot population is available only in dev mode.",
         });
@@ -176,6 +177,7 @@ export function registerDevelopmentSocketHandlers(
 
       const game = await gameRepository.findByRoomId(room._id.toString());
       if (game) {
+        clearGameTimer(normalizedRoomCode);
         await GameModel.deleteOne({ _id: game._id }).exec();
       }
 
@@ -225,7 +227,17 @@ export function registerDevelopmentSocketHandlers(
         return;
       }
 
-      io.to(normalizedRoomCode).emit("game:keycard", {
+      const requester = room.players.find(
+        (player) => player.telegramId === socket.data?.telegramId,
+      );
+      if (!requester || requester.role !== "spymaster") {
+        socket.emit("game:error", {
+          message: "Only a spymaster can view the keycard.",
+        });
+        return;
+      }
+
+      socket.emit("game:keycard", {
         gameId: game._id.toString(),
         board: game.board.map((card) => ({
           word: card.word,

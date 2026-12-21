@@ -7,6 +7,7 @@ import type {
   HostControlAction,
   LobbyUiState,
   PresenceStatus,
+  SocketConnectionState,
 } from "./appReducer";
 
 export function setAuthLoading(loading: boolean): AppAction {
@@ -27,6 +28,12 @@ export function setSocketConnected(connected: boolean): AppAction {
 
 export function setSocketReconnecting(reconnecting: boolean): AppAction {
   return { type: "SOCKET_SET_RECONNECTING", reconnecting };
+}
+
+export function setSocketConnectionState(
+  connectionState: SocketConnectionState,
+): AppAction {
+  return { type: "SOCKET_SET_CONNECTION_STATE", connectionState };
 }
 
 export function setRoomCode(code: string | null): AppAction {

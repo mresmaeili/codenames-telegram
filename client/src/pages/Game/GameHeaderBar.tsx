@@ -1,11 +1,13 @@
 import { useState } from "react";
 import { Icon } from "@/components/Icon";
 import { isSoundEnabled, setSoundEnabled } from "@/lib/sound";
+import type { SocketConnectionState } from "@/state/appReducer";
 
 interface GameHeaderBarProps {
   playerCount: number;
   roomCode: string;
   refreshingGame: boolean;
+  connectionState: SocketConnectionState;
   onShowPlayers: () => void;
   onCopyRoomCode: () => void;
   onLeave: () => void;
@@ -18,6 +20,7 @@ export function GameHeaderBar({
   playerCount,
   roomCode,
   refreshingGame,
+  connectionState,
   onShowPlayers,
   onCopyRoomCode,
   onLeave,
@@ -32,7 +35,7 @@ export function GameHeaderBar({
   const [soundEnabled, setSoundEnabledState] = useState(isSoundEnabled);
 
   return (
-    <div className="sticky top-0 z-20 mb-1 flex items-center justify-between gap-1 border-b border-white/15 bg-inherit/95 py-1 backdrop-blur-sm">
+    <div className="relative z-20 flex h-full min-h-0 items-center justify-between gap-1 border-b border-white/15 bg-inherit/95 py-1 backdrop-blur-sm">
       <div className="flex min-w-0 items-center gap-1">
         <button
           type="button"
@@ -53,15 +56,55 @@ export function GameHeaderBar({
           <span aria-hidden="true" className="text-lg">
             👥
           </span>
-          {playerCount}
+          <span className="min-w-[1.25rem] text-center tabular-nums">
+            {playerCount}
+          </span>
         </button>
       </div>
-      <div className="flex min-w-0 items-center justify-end gap-1">
+      <div className="flex w-[min(13.625rem,calc(100vw-7rem))] shrink-0 items-center justify-end gap-1">
+        <span
+          className={`inline-flex h-6 w-[5.5rem] min-w-[5.5rem] max-w-[5.5rem] shrink-0 items-center justify-center gap-1.5 overflow-hidden rounded-full px-2.5 py-1 text-[10px] font-bold ${
+            connectionState === "connected" || connectionState === "resumed"
+              ? "bg-emerald-500/20 text-emerald-100"
+              : "bg-amber-500/20 text-amber-100"
+          }`}
+          role="status"
+          aria-live="polite"
+        >
+          <span
+            aria-hidden="true"
+            className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+              connectionState === "connected" || connectionState === "resumed"
+                ? "bg-emerald-300"
+                : "bg-amber-300"
+            }`}
+          />
+          <span className="relative block h-[1.1em] w-[3.4rem] shrink-0">
+            {(
+              [
+                ["connecting", "Connecting"],
+                ["reconnecting", "Reconnecting"],
+                ["resumed", "Resumed"],
+                ["connected", "Live"],
+              ] as const
+            ).map(([state, label]) => (
+              <span
+                key={state}
+                aria-hidden={connectionState !== state}
+                className={`absolute inset-0 block truncate text-center leading-none ${
+                  connectionState === state ? "opacity-100" : "opacity-0"
+                }`}
+              >
+                {label}
+              </span>
+            ))}
+          </span>
+        </span>
         <button
           type="button"
           onClick={onRefresh}
           disabled={refreshingGame}
-          className="ui-control flex h-10 w-10 items-center justify-center border-2 border-white/80 bg-white/5 text-xl hover:bg-white/15"
+          className="ui-control flex h-10 w-10 shrink-0 items-center justify-center border-2 border-white/80 bg-white/5 text-xl hover:bg-white/15"
           data-syncing={refreshingGame}
           aria-label="Refresh game"
           title="Sync game"
@@ -75,7 +118,7 @@ export function GameHeaderBar({
             setSoundEnabled(nextEnabled);
             setSoundEnabledState(nextEnabled);
           }}
-          className="ui-control flex h-10 w-10 items-center justify-center border-2 border-white/80 bg-white/5 text-xl hover:bg-white/15"
+          className="ui-control flex h-10 w-10 shrink-0 items-center justify-center border-2 border-white/80 bg-white/5 text-xl hover:bg-white/15"
           aria-label={soundEnabled ? "Mute sounds" : "Unmute sounds"}
           title={soundEnabled ? "Mute sounds" : "Unmute sounds"}
         >

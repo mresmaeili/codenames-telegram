@@ -17,11 +17,11 @@ import {
 import {
   createGame,
   getRemainingCardCounts,
-  buildGameView,
+  projectGameSnapshot,
 } from "../services/game.service.js";
 import { gameRepository } from "../repositories/game.repository.js";
 import { roomRepository } from "../repositories/room.repository.js";
-import { GameModel } from "../models/game.model.js";
+import { GameModel, type GameDocument } from "../models/game.model.js";
 import { RoomModel } from "../models/room.model.js";
 import { env } from "../config/env.js";
 import { recordGameBroadcast } from "../utils/realtime-metrics.js";
@@ -32,11 +32,19 @@ import {
   playerSocketRoom,
   roleSocketRoom,
   updatePlayerRoleRooms,
+  getActiveSocketCount,
 } from "./room.socket.helpers.js";
 import { registerDevelopmentSocketHandlers } from "./development.socket.js";
 import { registerGameReadSocketHandlers } from "./game-read.socket.js";
 import { registerGameActionSocketHandlers } from "./game-actions.socket.js";
 import { registerGameSelectSocketHandler } from "./game-select.socket.js";
+import { applyTurnPass } from "../services/turn.service.js";
+import { hasTurnTimerExpired } from "./room.socket.helpers.js";
+import {
+  DuplicateActionError,
+  serializeRoomMutation,
+} from "../utils/room-mutation-queue.js";
+import { calculateTurnEndsAt } from "../../../shared/src/utils/game-timer.js";
 
 export { markSocketPresence } from "./room.socket.helpers.js";
 import type { Room } from "../../../shared/src/types/room.js";
@@ -87,46 +95,13 @@ function buildGameSnapshotView(
   roleOverride?: "operative" | "spymaster",
 ) {
   if (!game || !room) return null;
-
-  const viewerRole =
-    roleOverride ??
-    room.players.find((player) => player.telegramId === viewerTelegramId)
-      ?.role ??
-    "operative";
-
-  return buildGameView({
-    id: game._id?.toString(),
-    roomId: game.roomId,
-    theme: game.theme ?? room.settings.theme ?? "classic",
-    stateVersion: game.stateVersion ?? 0,
-    status: game.status,
-    board: game.board,
-    startingTeam: game.startingTeam,
-    currentTurn: game.currentTurn,
-    remainingGuesses: game.remainingGuesses,
-    currentHintWord: game.currentHintWord ?? null,
-    currentHintNumber: game.currentHintNumber ?? null,
-    hintSubmittedAt: game.hintSubmittedAt ?? null,
-    phase: game.phase ?? (game.currentHintWord ? "operatives" : "spymaster"),
-    phaseStartedAt:
-      game.phaseStartedAt ??
-      game.hintSubmittedAt ??
-      game.turnStartedAt ??
-      game.createdAt,
-    turnStartedAt: game.turnStartedAt ?? game.createdAt,
-    hintHistory: game.hintHistory ?? [],
-    rounds: game.rounds ?? [],
-    selectedCardId: game.selectedCardId ?? null,
-    selectedByPlayerId: game.selectedByPlayerId ?? null,
-    selectedAt: game.selectedAt ?? null,
-    pendingSelections: game.pendingSelections ?? [],
-    winningTeam: game.winningTeam ?? null,
-    completionReason: game.completionReason ?? null,
-    completedAt: game.completedAt ?? null,
-    createdAt: game.createdAt,
-    updatedAt: game.updatedAt,
-    role: viewerRole,
-  });
+  const projection = projectGameSnapshot(
+    game,
+    room,
+    viewerTelegramId,
+    roleOverride,
+  );
+  return projection.game;
 }
 
 async function emitGameState(
@@ -138,22 +113,30 @@ async function emitGameState(
   if (!room || !game) return;
   const startedAt = performance.now();
 
-  const operativeView = buildGameSnapshotView(game, room, 0, "operative");
-  const spymasterView = buildGameSnapshotView(game, room, 0, "spymaster");
-  if (!operativeView || !spymasterView) return;
-
-  const serverTime = new Date().toISOString();
-  io.to(roleSocketRoom(roomCode, "operative")).emit("game:state", {
-    room,
-    game: operativeView,
-    serverTime,
-  });
-  io.to(roleSocketRoom(roomCode, "spymaster")).emit("game:state", {
-    room,
-    game: spymasterView,
-    serverTime,
-  });
+  for (const player of room.players) {
+    io.to(playerSocketRoom(roomCode, player.telegramId)).emit(
+      "game:state",
+      projectGameSnapshot(game, room, player.telegramId),
+    );
+  }
+  scheduleGameTimer(io, room, game);
   recordGameBroadcast(performance.now() - startedAt, game.stateVersion ?? 0);
+}
+
+async function emitRoomGameState(io: SocketIOServer, room: Room): Promise<void> {
+  if (!room.id) return;
+  const game = await gameRepository.findByRoomId(room.id);
+  if (!game) return;
+
+  const updatedGame = await gameRepository.update(
+    game._id.toString(),
+    {},
+    game.updatedAt,
+  );
+  if (!updatedGame) {
+    throw new Error("Unable to version game after room role assignment.");
+  }
+  await emitGameState(io, room.roomCode, room, updatedGame);
 }
 
 function emitGameStateToSocket(
@@ -168,22 +151,188 @@ function emitGameStateToSocket(
     "operative";
   const gameView = buildGameSnapshotView(game, room, telegramId, viewerRole);
   if (!gameView) return;
-  socket.emit("game:state", {
-    room,
-    game: gameView,
-    serverTime: new Date().toISOString(),
-  });
+  socket.emit("game:state", projectGameSnapshot(game, room, telegramId));
+}
+
+const gameTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+export function clearGameTimer(roomCode: string): void {
+  const timer = gameTimers.get(roomCode.toUpperCase());
+  if (timer) clearTimeout(timer);
+  gameTimers.delete(roomCode.toUpperCase());
+}
+
+export function scheduleGameTimer(
+  io: SocketIOServer,
+  room: Room,
+  game: GameDocument,
+): void {
+  const roomCode = room.roomCode.toUpperCase();
+  clearGameTimer(roomCode);
+  if (
+    game.status !== "active" ||
+    !game.turnId ||
+    !(game.updatedAt instanceof Date)
+  ) {
+    return;
+  }
+
+  const turnEndsAt =
+    game.turnEndsAt ?? calculateTurnEndsAt(game, room.settings);
+  if (!turnEndsAt) return;
+  const remainingMs = Math.max(0, turnEndsAt.getTime() - Date.now());
+  const gameId = game.gameId ?? game._id.toString();
+  const turnId = game.turnId;
+  const timer = setTimeout(() => {
+    if (gameTimers.get(roomCode) === timer) gameTimers.delete(roomCode);
+    void expireGameTurn(
+      io,
+      roomCode,
+      game._id.toString(),
+      game.roomId,
+      gameId,
+      turnId,
+    ).catch((error: unknown) => {
+      console.error("Turn timer mutation failed.", error);
+    });
+  }, remainingMs);
+  gameTimers.set(roomCode, timer);
+}
+
+export async function expireGameTurn(
+  io: SocketIOServer,
+  roomCode: string,
+  gameRecordId: string,
+  roomId: string,
+  expectedGameId: string,
+  expectedTurnId: string,
+): Promise<void> {
+  await serializeRoomMutation(
+    roomCode,
+    `timer:${expectedGameId}:${expectedTurnId}`,
+    async () => {
+      const currentGame = await gameRepository.findById(gameRecordId);
+      const currentRoom = await RoomModel.findById(roomId).exec();
+      if (
+        !currentGame ||
+        !currentRoom ||
+        (currentGame.gameId ?? currentGame._id.toString()) !== expectedGameId ||
+        currentGame.turnId !== expectedTurnId ||
+        !hasTurnTimerExpired(currentGame, currentRoom)
+      ) {
+        return;
+      }
+
+      const activeOperative = currentRoom.players.find(
+        (player) =>
+          player.team === currentGame.currentTurn &&
+          player.role === "operative",
+      );
+      if (!activeOperative) return;
+
+      const result = applyTurnPass({
+        game: {
+          status: currentGame.status,
+          currentTurn: currentGame.currentTurn,
+          remainingGuesses: currentGame.remainingGuesses,
+          currentHintWord: currentGame.currentHintWord ?? null,
+          currentHintNumber: currentGame.currentHintNumber ?? null,
+          hintSubmittedAt: currentGame.hintSubmittedAt ?? null,
+          board: currentGame.board,
+          selectedCardId: currentGame.selectedCardId ?? null,
+          selectedByPlayerId: currentGame.selectedByPlayerId ?? null,
+          selectedAt: currentGame.selectedAt ?? null,
+        },
+        room: { players: currentRoom.players },
+        senderTelegramId: activeOperative.telegramId,
+        allowTimeout: true,
+      });
+      const phaseStartedAt = new Date();
+      const updatedGame = await gameRepository.update(
+        currentGame._id.toString(),
+        {
+          currentTurn: result.game.currentTurn,
+          remainingGuesses: result.game.remainingGuesses,
+          currentHintWord: result.game.currentHintWord,
+          currentHintNumber: result.game.currentHintNumber,
+          hintSubmittedAt: result.game.hintSubmittedAt,
+          selectedCardId: result.game.selectedCardId,
+          selectedByPlayerId: result.game.selectedByPlayerId,
+          selectedAt: result.game.selectedAt,
+          pendingSelections: [],
+          phase: "spymaster",
+          phaseStartedAt,
+          turnStartedAt: phaseStartedAt,
+          turnEndsAt: calculateTurnEndsAt(
+            {
+              ...currentGame,
+              phase: "spymaster",
+              phaseStartedAt,
+              turnStartedAt: phaseStartedAt,
+              hintSubmittedAt: null,
+            },
+            currentRoom.settings,
+          ),
+        },
+        currentGame.updatedAt,
+      );
+      if (updatedGame) {
+        await emitGameState(
+          io,
+          roomCode,
+          currentRoom as unknown as Room,
+          updatedGame,
+        );
+      }
+    },
+  );
 }
 
 export function startGameTimer(io: SocketIOServer): () => void {
-  void io;
-  return () => undefined;
+  let stopped = false;
+  void GameModel.find({ status: "active" })
+    .exec()
+    .then(async (games) => {
+      for (const game of games) {
+        if (stopped) return;
+        const room = await RoomModel.findById(game.roomId).exec();
+        if (!room) continue;
+
+        const turnEndsAt =
+          game.turnEndsAt ??
+          calculateTurnEndsAt(game, (room as unknown as Room).settings);
+        if (turnEndsAt && !game.turnEndsAt) {
+          const updatedGame = await gameRepository.update(
+            game._id.toString(),
+            { turnEndsAt },
+            game.updatedAt,
+          );
+          const currentGame =
+            updatedGame ??
+            (await gameRepository.findById(game._id.toString()));
+          if (currentGame) {
+            scheduleGameTimer(io, room as unknown as Room, currentGame);
+          }
+          continue;
+        }
+        scheduleGameTimer(io, room as unknown as Room, game);
+      }
+    })
+    .catch((error: unknown) => {
+      console.error("Unable to restore active game timers.", error);
+    });
+
+  return () => {
+    stopped = true;
+    for (const roomCode of gameTimers.keys()) clearGameTimer(roomCode);
+  };
 }
 
 export function registerRoomSocketHandlers(
   io: SocketIOServer,
   socket: Socket,
 ): void {
+  installRoomMutationQueue(socket);
   registerDevelopmentSocketHandlers(io, socket);
   registerGameReadSocketHandlers(io, socket, emitGameStateToSocket);
   registerGameActionSocketHandlers(io, socket, emitGameState);
@@ -221,7 +370,13 @@ export function registerRoomSocketHandlers(
         telegramId: payload.ownerTelegramId,
         roomCode: room.roomCode,
       };
-      markSocketPresence(io, room.roomCode, payload.ownerTelegramId, "online");
+      markSocketPresence(
+        io,
+        room.roomCode,
+        payload.ownerTelegramId,
+        "online",
+        socket.id,
+      );
       socket.emit("room:created", room);
       io.to(room.roomCode).emit("room:updated", room);
     } catch (error) {
@@ -276,7 +431,13 @@ export function registerRoomSocketHandlers(
         telegramId: payload.telegramId,
         roomCode: room.roomCode,
       };
-      markSocketPresence(io, room.roomCode, payload.telegramId, "online");
+      markSocketPresence(
+        io,
+        room.roomCode,
+        payload.telegramId,
+        "online",
+        socket.id,
+      );
       io.to(room.roomCode).emit("room:updated", room);
     } catch (error) {
       const message =
@@ -318,6 +479,7 @@ export function registerRoomSocketHandlers(
           payload.role as "operative" | "spymaster",
         );
         io.to(room.roomCode).emit("room:updated", room);
+        await emitRoomGameState(io, room);
         callback?.({});
       } catch (error) {
         const message =
@@ -422,6 +584,7 @@ export function registerRoomSocketHandlers(
           payload.role as "operative" | "spymaster",
         );
         io.to(room.roomCode).emit("room:updated", room);
+        await emitRoomGameState(io, room);
       } catch (error) {
         const message =
           error instanceof Error ? error.message : "Player assignment failed.";
@@ -689,12 +852,16 @@ export function registerRoomSocketHandlers(
       const existingGame = await gameRepository.findByRoomId(
         room._id.toString(),
       );
+      let nextStateVersion = 0;
       if (existingGame) {
+        clearGameTimer(normalizedRoomCode);
+        nextStateVersion = existingGame.stateVersion + 1;
         await GameModel.deleteOne({ _id: existingGame._id }).exec();
       }
 
       const { game: newGame, room: updatedRoom } = await createGame({
         roomCode: payload.roomCode,
+        stateVersion: nextStateVersion,
       });
       io.to(updatedRoom.roomCode).emit("room:updated", updatedRoom);
       socket.emit("game:initialized", {
@@ -745,6 +912,7 @@ export function registerRoomSocketHandlers(
         room._id.toString(),
       );
       if (existingGame) {
+        clearGameTimer(normalizedRoomCode);
         await GameModel.deleteOne({ _id: existingGame._id }).exec();
       }
 
@@ -772,19 +940,177 @@ export function registerRoomSocketHandlers(
         return;
       }
 
-      const room = await leaveRoom({
-        roomCode: payload.roomCode,
-        userId: payload.userId,
-      });
-
-      if (room) {
-        await socket.leave(payload.roomCode.toUpperCase());
-        io.to(payload.roomCode.toUpperCase()).emit("room:updated", room);
+      const normalizedRoomCode = payload.roomCode.toUpperCase();
+      const roomDocument = await roomRepository.findByCode(normalizedRoomCode);
+      const leavingPlayer = roomDocument?.players.find(
+        (player) => player.userId === payload.userId,
+      );
+      if (!roomDocument || !leavingPlayer) {
+        throw new Error("Player not found in room.");
       }
+
+      const otherTabCount =
+        getActiveSocketCount(normalizedRoomCode, leavingPlayer.telegramId) -
+        (socket.data?.roomCode === normalizedRoomCode ? 1 : 0);
+      if (otherTabCount <= 0) {
+        const room = await leaveRoom({
+          roomCode: normalizedRoomCode,
+          userId: payload.userId,
+        });
+        if (room) {
+          io.to(normalizedRoomCode).emit("room:updated", room);
+          if (room.players.length === 0) clearGameTimer(normalizedRoomCode);
+        }
+      }
+      markSocketPresence(
+        io,
+        normalizedRoomCode,
+        leavingPlayer.telegramId,
+        "offline",
+        socket.id,
+      );
+      await socket.leave(normalizedRoomCode);
+      await socket.leave(
+        playerSocketRoom(normalizedRoomCode, leavingPlayer.telegramId),
+      );
+      await socket.leave(
+        roleSocketRoom(normalizedRoomCode, leavingPlayer.role),
+      );
     } catch (error) {
       const message =
         error instanceof Error ? error.message : "Room leave failed.";
       socket.emit("room:error", { message });
     }
   });
+}
+
+const serializedRoomEvents = new Set([
+  "room:join",
+  "room:updateTeam",
+  "room:transferOwner",
+  "room:setAdmin",
+  "room:assignPlayer",
+  "room:kickPlayer",
+  "room:shuffleTeams",
+  "room:resetTeams",
+  "room:updateSettings",
+  "room:start",
+  "room:rematch",
+  "room:resetGame",
+  "room:leave",
+  "room:addBot",
+  "room:populateBots",
+  "room:reset",
+]);
+
+function installRoomMutationQueue(socket: Socket): void {
+  const originalOn = socket.on.bind(socket);
+  socket.on = ((event: string, handler: (...args: unknown[]) => unknown) => {
+    if (!serializedRoomEvents.has(event)) {
+      return originalOn(event as never, handler as never);
+    }
+
+    return originalOn(
+      event as never,
+      ((...args: unknown[]) => {
+        const payload =
+          args[0] && typeof args[0] === "object"
+            ? (args[0] as Record<string, unknown>)
+            : {};
+        const roomCode = payload.roomCode;
+        if (typeof roomCode !== "string") {
+          return handler(...args);
+        }
+
+        const acknowledge =
+          typeof args[1] === "function"
+            ? (args[1] as (error: unknown) => void)
+            : undefined;
+        return serializeRoomMutation(
+          roomCode,
+          typeof payload.actionId === "string" ? payload.actionId : undefined,
+          async () => {
+            const room = await roomRepository.findByCode(roomCode.toUpperCase());
+            if (
+              event !== "room:join" &&
+              (!Number.isInteger(payload.expectedVersion) ||
+                typeof payload.actionId !== "string" ||
+                typeof payload.turnId !== "string")
+            ) {
+              throw Object.assign(new Error("Mutation metadata is required."), {
+                code: "FORBIDDEN",
+              });
+            }
+
+            if (
+              room &&
+              typeof payload.expectedVersion === "number" &&
+              payload.expectedVersion !== room.stateVersion
+            ) {
+              const game = await gameRepository.findByRoomId(
+                room._id.toString(),
+              );
+              throw Object.assign(
+                new Error("The room state changed. Please sync and try again."),
+                {
+                  code: "STALE_STATE",
+                  snapshot:
+                    game && typeof socket.data?.telegramId === "number"
+                      ? projectGameSnapshot(
+                          game,
+                          room as unknown as Room,
+                          socket.data.telegramId,
+                        )
+                      : { room, game: null, serverTime: new Date().toISOString() },
+                },
+              );
+            }
+
+            if (
+              room &&
+              typeof payload.turnId === "string" &&
+              !payload.turnId.startsWith("room-")
+            ) {
+              const game = await gameRepository.findByRoomId(
+                room._id.toString(),
+              );
+              if (game && payload.turnId !== game.turnId) {
+                throw Object.assign(
+                  new Error("The game turn changed. Please sync and try again."),
+                  {
+                    code: "STALE_STATE",
+                    snapshot:
+                      typeof socket.data?.telegramId === "number"
+                        ? projectGameSnapshot(
+                            game,
+                            room as unknown as Room,
+                            socket.data.telegramId,
+                          )
+                        : undefined,
+                  },
+                );
+              }
+            }
+
+            await Promise.resolve(handler(...args));
+          },
+        ).catch((error: unknown) => {
+          const mutationError =
+            error instanceof Error ? error : new Error("Room update failed.");
+          const code =
+            error instanceof DuplicateActionError
+              ? "DUPLICATE_ACTION"
+              : ((error as { code?: string }).code ?? "FORBIDDEN");
+          const response = {
+            code,
+            message: mutationError.message,
+            error: mutationError.message,
+            snapshot: (error as { snapshot?: unknown }).snapshot,
+          };
+          acknowledge?.(response);
+          socket.emit("room:error", response);
+        });
+      }) as never,
+    );
+  }) as typeof socket.on;
 }

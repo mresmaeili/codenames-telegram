@@ -1,6 +1,10 @@
 import { config as loadDotenv } from "dotenv";
+import { randomBytes } from "node:crypto";
 
 loadDotenv({ path: [".env", "../.env"] });
+
+const nodeEnvironment = process.env.NODE_ENV ?? "development";
+const isProduction = nodeEnvironment === "production";
 
 function parsePort(value: string | undefined) {
   const fallbackPort = 3001;
@@ -17,17 +21,21 @@ function parsePort(value: string | undefined) {
 }
 
 export const env = {
-  NODE_ENV: process.env.NODE_ENV ?? "development",
-  DEV_MODE: process.env.DEV_MODE === "true",
+  NODE_ENV: nodeEnvironment,
+  DEV_MODE: !isProduction && process.env.DEV_MODE === "true",
   PORT: parsePort(process.env.PORT),
   MONGODB_URI: process.env.MONGODB_URI ?? "",
   TELEGRAM_BOT_TOKEN: process.env.TELEGRAM_BOT_TOKEN ?? "",
   GUEST_AUTH_SECRET:
-    process.env.GUEST_AUTH_SECRET ||
-    process.env.TELEGRAM_BOT_TOKEN ||
-    "guest-auth-secret",
+    process.env.GUEST_AUTH_SECRET?.trim() ||
+    (isProduction
+      ? ""
+      : process.env.TELEGRAM_BOT_TOKEN ||
+        randomBytes(32).toString("hex")),
   ADMIN_KEY: process.env.ADMIN_KEY ?? "",
-  CORS_ORIGIN: process.env.CORS_ORIGIN ?? "http://localhost:5173",
+  CORS_ORIGIN:
+    process.env.CORS_ORIGIN ??
+    (isProduction ? "https://words.is-a.bot" : "http://localhost:5173"),
   // Avatar generation provider configuration (optional)
   AVATAR_PROVIDER: process.env.AVATAR_PROVIDER ?? "",
   REPLICATE_API_TOKEN: process.env.REPLICATE_API_TOKEN ?? "",

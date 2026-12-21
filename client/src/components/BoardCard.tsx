@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import type { CardColor } from "@/../shared/src/types/game";
 import type { Room } from "@/../shared/src/types/room";
 import type { GameTheme } from "@/../shared/src/types/theme";
@@ -61,11 +61,7 @@ export function BoardCard({
   revealAsset = null,
 }: BoardCardProps) {
   const isFlipped = Boolean(revealedColor);
-  const [displayedRevealColor, setDisplayedRevealColor] =
-    useState<CardColor | null>(revealedColor);
   const wasFlippedRef = useRef(isFlipped);
-  const mountedRef = useRef(false);
-  const revealColorTimerRef = useRef<number | null>(null);
   useEffect(() => {
     if (!wasFlippedRef.current && isFlipped) {
       speakRevealedWord(word, theme);
@@ -73,45 +69,14 @@ export function BoardCard({
     wasFlippedRef.current = isFlipped;
   }, [isFlipped, theme, word]);
 
-  useEffect(() => {
-    if (revealColorTimerRef.current !== null) {
-      window.clearTimeout(revealColorTimerRef.current);
-      revealColorTimerRef.current = null;
-    }
-
-    if (!revealedColor) {
-      setDisplayedRevealColor(null);
-      mountedRef.current = true;
-      return;
-    }
-
-    if (!mountedRef.current) {
-      setDisplayedRevealColor(revealedColor);
-      mountedRef.current = true;
-      return;
-    }
-
-    setDisplayedRevealColor(null);
-    revealColorTimerRef.current = window.setTimeout(() => {
-      setDisplayedRevealColor(revealedColor);
-      revealColorTimerRef.current = null;
-    }, 1320);
-
-    return () => {
-      if (revealColorTimerRef.current !== null) {
-        window.clearTimeout(revealColorTimerRef.current);
-        revealColorTimerRef.current = null;
-      }
-    };
-  }, [revealedColor]);
   const hiddenWord = hideWord && !showRevealedWord;
   const outerClasses: string[] = [
     "shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3),0_5px_10px_rgba(0,0,0,0.24)]",
   ];
   if (disabled) outerClasses.push("opacity-60 pointer-events-none");
 
-  const revealedStyles = displayedRevealColor
-    ? tileStyles[displayedRevealColor]
+  const revealedStyles = revealedColor
+    ? tileStyles[revealedColor]
     : null;
   const tileColor = revealedStyles?.tile ?? "border-[#e8b98c] bg-[#f8cda8]";
   const labelColor = revealedStyles?.label ?? "";
@@ -122,23 +87,14 @@ export function BoardCard({
       : revealedColor === "red"
         ? "animate-stack-card-overlay-red"
         : "animate-character-reveal";
-  const wordLengthClass =
-    word.length >= 14
-      ? "text-[clamp(0.48rem,1.8vw,0.72rem)]"
-      : word.length >= 11
-        ? "text-[clamp(0.58rem,2.2vw,0.86rem)]"
-        : word.length >= 8
-          ? "text-[clamp(0.65rem,2.5vw,0.96rem)]"
-          : "text-[clamp(0.72rem,2.8vw,1.08rem)]";
-
   return (
     <div
       className={`game-card-surface game-card-theme-${theme ?? "classic"} relative flex aspect-square items-center justify-center rounded-[7px] border ${tileColor} ${outerClasses.join(" ")} ${isFlipped ? "animate-reveal-card" : ""} transform-gpu transition duration-200 ease-out`}
       data-revealed={revealedColor ? "true" : "false"}
     >
-      {displayedRevealColor === "blue" || displayedRevealColor === "red" ? (
+      {revealedColor === "blue" || revealedColor === "red" ? (
         <div
-          className={`game-card-splash game-card-splash-${displayedRevealColor}`}
+          className={`game-card-splash game-card-splash-${revealedColor}`}
           aria-hidden="true"
         >
           {Array.from({ length: 12 }, (_, index) => (
@@ -193,7 +149,7 @@ export function BoardCard({
         <span
           dir="rtl"
           lang="fa"
-          className={`game-card-label max-w-full whitespace-nowrap text-center font-persian ${labelColor} ${wordLengthClass} overflow-hidden font-bold uppercase leading-[1.05] tracking-[0.01em] ${hiddenWord ? "opacity-0" : "opacity-100"}`}
+          className={`game-card-label max-w-full text-center font-persian ${labelColor} text-[9.5px] font-bold uppercase leading-tight tracking-tight sm:text-xs ${hiddenWord ? "opacity-0" : "opacity-100"}`}
         >
           {word}
         </span>

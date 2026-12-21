@@ -17,7 +17,6 @@ import { GameHeaderBar } from "./GameHeaderBar";
 import { PageContainer } from "@/components/PageContainer";
 import { StatusPanel } from "@/components/StatusPanel";
 import { LoadingSkeleton } from "@/components/LoadingSkeleton";
-import { LoadingIndicator } from "@/components/LoadingIndicator";
 import { useAuthContext } from "@/context/AuthContext";
 import { apiUrl } from "@/config/env";
 import { useHeaderPopup } from "@/context/HeaderPopupContext";
@@ -31,6 +30,7 @@ import {
   setGameRefreshing,
 } from "@/state/appActions";
 import { getSocketClient } from "@/socket/client";
+import { createRoomMutationMetadata } from "@/socket/mutationMetadata";
 import { playActionSound, playMemeScenarioSound } from "@/lib/sound";
 import { hintSpeakerAsset } from "@/lib/hintSpeakerAssets";
 import {
@@ -39,12 +39,12 @@ import {
   avatarEmojiForPlayer,
 } from "@/lib/avatar";
 import type { GameView, HintEntry } from "@/../shared/src/types/game";
+import { getRemainingSeconds } from "../../../../shared/src/utils/game-timer.js";
 import type { Room } from "@/../shared/src/types/room";
 import {
   canPassTurn as canPassTurnForViewer,
   canSelectCard as canSelectCardForViewer,
   canSubmitHint as canSubmitHintForViewer,
-  canTakeTurn as canTakeTurnForViewer,
   hasActiveHint as hasActiveHintForGame,
   isActiveRole,
 } from "./gameSelectors";
@@ -484,7 +484,32 @@ export function GamePage({
   } = appState.ui.game;
   const socket = useMemo(() => getSocketClient(), []);
 
+  function applyGameSnapshot(room: Room, game: GameView): boolean {
+    const gameId = game.gameId ?? game.id ?? game.roomId;
+    const latest = latestSnapshotRef.current;
+    if (
+      latest?.gameId === gameId &&
+      game.stateVersion < latest.stateVersion
+    ) {
+      return false;
+    }
+
+    latestSnapshotRef.current = { gameId, stateVersion: game.stateVersion };
+    setState((current) => ({
+      room: preserveRoomPresence(room, current.room),
+      game,
+      loading: false,
+      error: null,
+    }));
+    return true;
+  }
+
   const handledConnectionIdRef = useRef<string | null>(null);
+  const draftTurnRef = useRef<string | null>(null);
+  const latestSnapshotRef = useRef<{
+    gameId: string;
+    stateVersion: number;
+  } | null>(null);
   const lastGameStatusRef = useRef<string | null>(null);
   const lastHintIdRef = useRef<string | null>(null);
   const lastWrongGuessIdRef = useRef<string | null>(null);
@@ -496,6 +521,7 @@ export function GamePage({
   const [endGameConfirmation, setEndGameConfirmation] = useState<
     "rematch" | "lobby" | null
   >(null);
+  const [inspectFinishedBoard, setInspectFinishedBoard] = useState(false);
   const hintOverlayTimeoutRef = useRef<number | null>(null);
   const toast = useToast();
   const { registerPopup, openPopup, closePopup } = useHeaderPopup();
@@ -505,6 +531,7 @@ export function GamePage({
   const [operativeSecondsRemaining, setOperativeSecondsRemaining] = useState<
     number | null
   >(null);
+  const [serverClockOffsetMs, setServerClockOffsetMs] = useState(0);
   const gameLog = state.game ? logEntriesFromRounds(state.game) : [];
   const [selectedPlayersByCard, setSelectedPlayersByCard] = useState<
     Record<number, Room["players"]>
@@ -512,6 +539,26 @@ export function GamePage({
   const viewerPlayer = state.room?.players.find(
     (player) => player.telegramId === user?.telegramId,
   );
+
+  useEffect(() => {
+    setInspectFinishedBoard(false);
+  }, [state.game?.gameId, state.game?.status]);
+
+  useEffect(() => {
+    const gameIdentity = state.game
+      ? `${state.game.gameId ?? state.game.id ?? state.game.roomId}:${state.game.turnId ?? ""}`
+      : null;
+    if (draftTurnRef.current !== null && draftTurnRef.current !== gameIdentity) {
+      setHintDraft({ word: "", number: "" });
+      setSelectedHintCardIds(new Set());
+    }
+    draftTurnRef.current = gameIdentity;
+  }, [
+    state.game?.gameId,
+    state.game?.id,
+    state.game?.roomId,
+    state.game?.turnId,
+  ]);
 
   useEffect(() => {
     if (
@@ -532,13 +579,13 @@ export function GamePage({
 
   useGameStateSync(
     socket,
-    ({ room, game }) => {
-      setState((current) => ({
-        room: preserveRoomPresence(room, current.room),
-        game,
-        loading: false,
-        error: null,
-      }));
+    ({ room, game, serverTime }) => {
+      const receivedAt = Date.now();
+      const serverTimeMs = Date.parse(serverTime);
+      if (Number.isFinite(serverTimeMs)) {
+        setServerClockOffsetMs(serverTimeMs - receivedAt);
+      }
+      if (!applyGameSnapshot(room, game)) return;
       setSelectedPlayersByCard(() => {
         const next: Record<number, Room["players"]> = {};
         for (const selection of game.pendingSelections ?? []) {
@@ -762,37 +809,27 @@ export function GamePage({
   }, [state.game?.currentTurn]);
 
   useEffect(() => {
-    const settings = state.room?.settings;
-    const legacyDuration =
-      settings?.timer && settings.timer !== "none" ? Number(settings.timer) : 0;
-    const baseDuration =
-      state.game?.phase === "operatives"
-        ? (settings?.operativeTimer ?? legacyDuration)
-        : (settings?.spymasterTimer ?? legacyDuration);
-    const isFirstClue =
-      state.game?.phase === "spymaster" &&
-      (state.game?.hintHistory?.length ?? 0) === 0;
-    const duration =
-      baseDuration + (isFirstClue ? (settings?.firstClueBonus ?? 0) : 0);
-    if (!duration || !state.game || state.game.status !== "active") {
+    if (!state.game || state.game.status !== "active") {
       setSpymasterSecondsRemaining(null);
       setOperativeSecondsRemaining(null);
       return;
     }
 
     const updateTimers = () => {
-      const turnStartedAt =
-        state.game?.phaseStartedAt ??
-        state.game?.turnStartedAt ??
-        state.game?.createdAt ??
-        new Date();
-      const elapsedSinceTurn = Math.floor(
-        (Date.now() - new Date(turnStartedAt).getTime()) / 1000,
+      const remaining = getRemainingSeconds(
+        state.game?.turnEndsAt,
+        Date.now() + serverClockOffsetMs,
       );
-      setSpymasterSecondsRemaining(duration - elapsedSinceTurn);
-      setOperativeSecondsRemaining(
-        state.game?.phase === "operatives" ? duration - elapsedSinceTurn : null,
-      );
+      if (remaining === null) {
+        setSpymasterSecondsRemaining(null);
+        setOperativeSecondsRemaining(null);
+      } else if (state.game?.phase === "operatives") {
+        setSpymasterSecondsRemaining(null);
+        setOperativeSecondsRemaining(remaining);
+      } else {
+        setSpymasterSecondsRemaining(remaining);
+        setOperativeSecondsRemaining(null);
+      }
     };
 
     updateTimers();
@@ -803,19 +840,10 @@ export function GamePage({
     return () => window.clearInterval(interval);
   }, [
     roomCode,
-    state.game?.currentTurn,
-    state.game?.turnStartedAt,
-    state.game?.phaseStartedAt,
-    state.game?.hintSubmittedAt,
+    serverClockOffsetMs,
+    state.game?.turnEndsAt,
     state.game?.status,
-    state.room?.settings.timer,
-    state.room?.settings.spymasterTimer,
-    state.room?.settings.operativeTimer,
-    state.room?.settings.firstClueBonus,
     state.game?.phase,
-    state.game?.hintHistory?.length,
-    state.room?.players,
-    user?.telegramId,
   ]);
 
   const blueCardsRemaining = state.game?.blueCardsRemaining ?? 0;
@@ -860,7 +888,7 @@ export function GamePage({
       }
 
       const game = normalizeGameCounts((await gameResponse.json()) as GameView);
-      setState({ room, game, loading: false, error: null });
+      applyGameSnapshot(room, game);
       dispatch(setGameReconnecting(false));
     } catch (error) {
       const message =
@@ -1132,8 +1160,8 @@ export function GamePage({
   const isActiveSpymaster = isActiveRole(state.game, viewerPlayer, "spymaster");
   const isActiveOperative = isActiveRole(state.game, viewerPlayer, "operative");
   const hasActiveHint = hasActiveHintForGame(state.game);
-  const canSubmitHint = canSubmitHintForViewer(state.game, viewerPlayer);
-  const canSelectCard = canSelectCardForViewer(state.game, viewerPlayer);
+  const canSubmitHintForState = canSubmitHintForViewer(state.game, viewerPlayer);
+  const canSelectCardForState = canSelectCardForViewer(state.game, viewerPlayer);
   const activeSecondsRemaining = isActiveSpymaster
     ? spymasterSecondsRemaining
     : operativeSecondsRemaining;
@@ -1141,18 +1169,12 @@ export function GamePage({
     state.game?.phase === "operatives"
       ? operativeSecondsRemaining
       : spymasterSecondsRemaining;
-  const timerExpired =
-    activeSecondsRemaining !== null && activeSecondsRemaining <= 0;
-  const canPassTurn = canPassTurnForViewer(
-    state.game,
-    viewerPlayer,
-    timerExpired,
-  );
-  const canTakeTurn = canTakeTurnForViewer(
-    state.game,
-    viewerPlayer,
-    timerExpired,
-  );
+  const timerExpired = activeSecondsRemaining === 0;
+  const canSubmitHint = canSubmitHintForState && !timerExpired;
+  const canSelectCard = canSelectCardForState && !timerExpired;
+  const canPassTurn =
+    !timerExpired && canPassTurnForViewer(state.game, viewerPlayer, false);
+  const canTakeTurn = false;
   const { submitHint, selectCard, confirmSelection, passTurn, takeTurn } =
     useGameActions({
       socket,
@@ -1176,18 +1198,19 @@ export function GamePage({
     ? {}
     : selectedPlayersByCard;
   const roomSettings = state.room?.settings;
-  const legacyTimerDuration =
-    roomSettings?.timer && roomSettings.timer !== "none"
-      ? Number(roomSettings.timer)
-      : 0;
-  const timerDuration = state.game
-    ? (state.game.phase === "operatives"
-        ? (roomSettings?.operativeTimer ?? legacyTimerDuration)
-        : (roomSettings?.spymasterTimer ?? legacyTimerDuration)) +
-      (state.game.phase === "spymaster" &&
-      (state.game.hintHistory?.length ?? 0) === 0
-        ? (roomSettings?.firstClueBonus ?? 0)
-        : 0)
+  const timerDuration = state.game?.turnEndsAt
+    ? Math.max(
+        0,
+        Math.ceil(
+          (new Date(state.game.turnEndsAt).getTime() -
+            new Date(
+              state.game.phaseStartedAt ??
+                state.game.turnStartedAt ??
+                state.game.createdAt,
+            ).getTime()) /
+            1000,
+        ),
+      )
     : 0;
   const isRoomOwner = Boolean(
     state.room &&
@@ -1230,20 +1253,33 @@ export function GamePage({
       : undefined;
   const turnInstruction = gameFinished
     ? `${state.game?.winningTeam ?? "Winning"} team wins`
-    : isViewerSpymaster
+    : isActiveSpymaster
       ? "Give your operatives a clue"
-      : isViewerOperative
-        ? hasActiveHint
-          ? selectedCardActive
-            ? "Tap the hand button to confirm, or tap the word again to remove it"
-            : "Tap to choose a word"
-          : "Wait for your cluegiver to give you a clue"
-        : "Watch the turn";
+      : isViewerSpymaster
+        ? "Wait for your turn"
+        : isActiveOperative
+          ? hasActiveHint
+            ? selectedCardActive
+              ? "Tap the hand button to confirm, or tap the word again to remove it"
+              : "Tap to choose a word"
+            : "Wait for your cluegiver"
+          : isViewerOperative
+            ? "Wait for your turn"
+            : "Watch the turn";
+  const gameCompletionLabel =
+    state.game?.completionReason === "assassin-revealed"
+      ? "Assassin revealed"
+      : state.game?.completionReason === "all-red-cards-revealed"
+        ? "All red cards found"
+        : state.game?.completionReason === "all-blue-cards-revealed"
+          ? "All blue cards found"
+          : null;
   function handleResetTeams() {
     if (!socket || !state.room || !user) return;
     socket.emit("room:resetTeams", {
       roomCode: state.room.roomCode,
       ownerTelegramId: user.telegramId,
+      ...createRoomMutationMetadata(state.room, state.game),
     });
   }
 
@@ -1252,6 +1288,7 @@ export function GamePage({
     socket.emit("room:shuffleTeams", {
       roomCode: state.room.roomCode,
       ownerTelegramId: user.telegramId,
+      ...createRoomMutationMetadata(state.room, state.game),
     });
   }
 
@@ -1303,6 +1340,7 @@ export function GamePage({
     activeSocket.emit("room:resetGame", {
       roomCode: state.room.roomCode,
       ownerTelegramId: user.telegramId,
+      ...createRoomMutationMetadata(state.room, state.game),
     });
     dispatch(setGameHintMessage("Returning everyone to the lobby..."));
     toast.success("Returning everyone to the lobby.");
@@ -1318,6 +1356,7 @@ export function GamePage({
     activeSocket.emit("room:rematch", {
       roomCode: state.room.roomCode,
       ownerTelegramId: user.telegramId,
+      ...createRoomMutationMetadata(state.room, state.game),
     });
     dispatch(setGameHintMessage("Starting a quick rematch..."));
     toast.success("Starting a quick rematch.");
@@ -1399,6 +1438,7 @@ export function GamePage({
       targetTelegramId,
       team,
       role,
+      ...createRoomMutationMetadata(state.room, state.game),
     });
     closePopup();
   }
@@ -1427,6 +1467,7 @@ export function GamePage({
             creatorTelegramId: user.telegramId,
             targetTelegramId: player.telegramId,
             isAdmin: !isAdmin,
+            ...createRoomMutationMetadata(state.room ?? null, state.game),
           });
         }}
       />,
@@ -1463,16 +1504,45 @@ export function GamePage({
       ? state.game.winningTeam
       : state.game.currentTurn;
 
+  const finishReason = gameCompletionLabel ?? "Game complete";
+  const showReconnectNotice =
+    isReconnecting || appState.socket.connectionState === "resumed";
+  const dockStatus = timerExpired
+    ? "Time is up — syncing turn"
+    : isActiveSpymaster
+      ? hintSubmitting
+        ? "Sending clue…"
+        : "Waiting for your turn"
+      : isViewerOperative && !hasActiveHint
+        ? "Waiting for clue"
+        : "Waiting for the other team";
+  const themeClass =
+    state.game.theme === "persian"
+      ? "gameplay-theme-persian"
+      : state.game.theme === "meme"
+        ? "gameplay-theme-meme"
+        : "gameplay-theme-classic";
+
   return (
-    <PageContainer>
+    <div
+      className={`gameplay-shell bg-[#d66055] text-white ${themeClass}`}
+      data-turn={backgroundTeam}
+    >
       <div
-        className={`gameplay-shell relative mx-auto flex h-dvh max-h-dvh w-full max-w-7xl flex-col overflow-hidden px-1 pb-[env(safe-area-inset-bottom)] pt-0 text-white transition-colors duration-300 sm:px-2 ${backgroundTeam === "red" ? "bg-[#d66055]" : "bg-[#0b69ad]"} ${state.game.theme === "persian" ? "gameplay-theme-persian" : state.game.theme === "meme" ? "gameplay-theme-meme" : "gameplay-theme-classic"}`}
-        data-turn={backgroundTeam}
-      >
+        aria-hidden="true"
+        className={`gameplay-team-tint ${backgroundTeam === "blue" ? "is-blue" : ""}`}
+      />
+      <div
+        key={`${state.game.gameId ?? state.game.id}:${state.game.turnId}:${state.game.phase}:${state.game.status}:${state.game.role}:${viewerPlayer?.role}`}
+        className="gameplay-screen-crossfade"
+        aria-hidden="true"
+      />
+      <div className="gameplay-stage-content">
         <GameHeaderBar
           playerCount={getPlayerCount(state.room)}
           roomCode={roomCode}
           refreshingGame={refreshingGame}
+          connectionState={appState.socket.connectionState}
           onShowPlayers={handleShowPlayers}
           onCopyRoomCode={() => void handleCopyRoomCode()}
           onLeave={onLeave}
@@ -1480,219 +1550,275 @@ export function GamePage({
           onResetGame={handleResetGame}
           onRefresh={refreshGameState}
         />
-        {isReconnecting ? (
-          <div className="mb-3">
-            <LoadingIndicator />
-          </div>
-        ) : null}
-        <div className="grid grid-cols-[minmax(0,1fr)_minmax(7.25rem,1.4fr)_minmax(0,1fr)] items-stretch gap-1 sm:hidden">
-          <div className="flex min-w-0 flex-col gap-1 rounded-xl border border-white/20 bg-[#07558f]/70 p-1">
-            <TeamPanel
-              team="blue"
-              theme={state.game?.theme}
-              ownerIds={state.room?.ownerIds ?? []}
-              remainingCards={blueCardsRemaining}
-              operatives={blueOperatives}
-              active={isBlueTurn}
-              canManagePlayers={isRoomOwner}
-              onPlayerClick={handleGamePlayerClick}
-              className="min-w-0 flex-1"
-              compact
-            />
-            <div className="flex self-center items-center justify-center gap-4">
-              <div className="game-score game-score-blue flex items-center justify-center px-1 text-4xl font-black leading-none text-white drop-shadow-[0_2px_2px_rgba(0,0,0,0.45)]">
+
+        <main className="gameplay-main">
+          <div className="grid h-full min-h-0 grid-cols-[minmax(0,1fr)_minmax(7.5rem,1.4fr)_minmax(0,1fr)] items-stretch gap-1 overflow-hidden sm:hidden">
+            <div className="flex min-w-0 items-center justify-center gap-1 rounded-xl border border-white/20 bg-[#07558f]/70 px-1">
+              <div className="game-score game-score-blue flex h-10 min-w-8 items-center justify-center px-1 text-4xl font-black leading-none tabular-nums text-white drop-shadow-[0_2px_2px_rgba(0,0,0,0.45)]">
                 {blueCardsRemaining}
               </div>
-              <TeamCardStack
-                team="blue"
-                remainingCards={blueCardsRemaining}
-                theme={state.game?.theme}
-                compact
-              />
+              <button
+                type="button"
+                onClick={handleShowPlayers}
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-white/60 bg-[#07558f] text-lg"
+                aria-label="Show blue team roster"
+                title="Blue team roster"
+              >
+                <span aria-hidden="true">👥</span>
+              </button>
             </div>
-            <SpymasterPanel
-              team="blue"
-              theme={state.game?.theme}
-              ownerIds={state.room?.ownerIds ?? []}
-              player={blueSpymaster}
-              active={isBlueTurn}
-              canManagePlayers={isRoomOwner}
-              onPlayerClick={handleGamePlayerClick}
-              className="min-w-0"
-              compact
+            <GameLog
+              entries={gameLog}
+              players={state.room.players}
+              timerDuration={timerDuration}
+              secondsRemaining={gameLogSecondsRemaining}
+              theme={state.game.theme}
+              className="!h-full !max-h-full min-h-0 border-2 border-white/20 bg-[#292929]"
             />
-          </div>
-          <GameLog
-            entries={gameLog}
-            players={state.room?.players ?? []}
-            timerDuration={timerDuration}
-            secondsRemaining={gameLogSecondsRemaining}
-            theme={state.game?.theme}
-            className="h-28 max-h-28 min-h-0 border-2 border-white/20 bg-[#292929]"
-          />
-          <div className="flex min-w-0 flex-col gap-1 rounded-xl border border-white/20 bg-[#7c281f]/70 p-1">
-            <TeamPanel
-              team="red"
-              theme={state.game?.theme}
-              ownerIds={state.room?.ownerIds ?? []}
-              remainingCards={redCardsRemaining}
-              operatives={redOperatives}
-              active={isRedTurn}
-              canManagePlayers={isRoomOwner}
-              onPlayerClick={handleGamePlayerClick}
-              className="min-w-0 flex-1"
-              compact
-            />
-            <div className="flex self-center items-center justify-center gap-4">
-              <TeamCardStack
-                team="red"
-                remainingCards={redCardsRemaining}
-                theme={state.game?.theme}
-                compact
-              />
-              <div className="game-score game-score-red flex items-center justify-center px-1 text-4xl font-black leading-none text-white drop-shadow-[0_2px_2px_rgba(0,0,0,0.45)]">
+            <div className="flex min-w-0 items-center justify-center gap-1 rounded-xl border border-white/20 bg-[#7c281f]/70 px-1">
+              <div className="game-score game-score-red flex h-10 min-w-8 items-center justify-center px-1 text-4xl font-black leading-none tabular-nums text-white drop-shadow-[0_2px_2px_rgba(0,0,0,0.45)]">
                 {redCardsRemaining}
               </div>
+              <button
+                type="button"
+                onClick={handleShowPlayers}
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-white/60 bg-[#7c281f] text-lg"
+                aria-label="Show red team roster"
+                title="Red team roster"
+              >
+                <span aria-hidden="true">👥</span>
+              </button>
             </div>
-            <SpymasterPanel
-              team="red"
-              theme={state.game?.theme}
-              ownerIds={state.room?.ownerIds ?? []}
-              player={redSpymaster}
-              active={isRedTurn}
-              canManagePlayers={isRoomOwner}
-              onPlayerClick={handleGamePlayerClick}
-              className="min-w-0"
-              compact
-            />
-          </div>
-        </div>
-        <div className="gameplay-grid grid min-h-0 flex-1 grid-cols-1 items-stretch gap-1 overflow-y-auto sm:overflow-hidden sm:grid-cols-[minmax(7rem,0.8fr)_minmax(0,2.4fr)_minmax(7rem,0.8fr)]">
-          <div className="hidden min-h-0 flex-col gap-1 overflow-hidden sm:flex">
-            <TeamPanel
-              team="blue"
-              theme={state.game?.theme}
-              ownerIds={state.room?.ownerIds ?? []}
-              remainingCards={blueCardsRemaining}
-              operatives={blueOperatives}
-              active={isBlueTurn}
-              canManagePlayers={isRoomOwner}
-              onPlayerClick={handleGamePlayerClick}
-              className="h-24 shrink-0"
-            />
-            <div className="flex self-center items-center justify-center gap-5 px-2 py-1">
-              <div className="game-score game-score-blue text-[2.8rem] font-black leading-none tracking-[-0.08em] text-white">
-                {blueCardsRemaining}
-              </div>
-              <TeamCardStack
-                team="blue"
-                remainingCards={blueCardsRemaining}
-                theme={state.game?.theme}
-              />
-            </div>
-            <SpymasterPanel
-              team="blue"
-              theme={state.game?.theme}
-              ownerIds={state.room?.ownerIds ?? []}
-              player={blueSpymaster}
-              active={isBlueTurn}
-              canManagePlayers={isRoomOwner}
-              onPlayerClick={handleGamePlayerClick}
-            />
           </div>
 
-          <div className="game-board-column flex min-h-0 min-w-0 flex-col overflow-visible sm:overflow-y-auto">
-            <TurnBanner
-              instruction={turnInstruction}
-              waitingForPlayer={waitingForSpymaster}
-              waitingTeam={
-                isViewerOperative && !hasActiveHint
-                  ? state.game?.currentTurn
-                  : undefined
-              }
-              showConfirmHint={
-                isViewerOperative && hasActiveHint && selectedCardActive
-              }
-            />
-            <div className="relative mt-2">
-              <GameBoardSurface
-                game={state.game}
-                viewerPlayerId={viewerPlayer?.userId}
-                canSelectCard={canSelectCard}
-                onSelectCard={handleSelectCard}
-                onConfirmCard={handleConfirmCard}
-                selectedHintCardIds={selectedHintCardIds}
-                onToggleHintCard={
-                  state.game.role === "spymaster"
-                    ? handleToggleHintCard
-                    : undefined
-                }
-                hideWords={false}
-                selectedPlayersByCard={visibleSelectedPlayersByCard}
-                ownerIds={state.room?.ownerIds ?? []}
-                wrongCardIndex={wrongCardIndex}
-                cardFeedback={cardFeedback}
+          <div className="gameplay-grid gap-1 sm:overflow-hidden">
+            <aside className="hidden min-h-0 flex-col gap-1 overflow-hidden sm:flex">
+              <TeamPanel
+                team="blue"
+                theme={state.game.theme}
+                ownerIds={state.room.ownerIds}
+                remainingCards={blueCardsRemaining}
+                operatives={blueOperatives}
+                active={isBlueTurn}
+                canManagePlayers={isRoomOwner}
+                onPlayerClick={handleGamePlayerClick}
+                className="h-24 shrink-0"
               />
-              {hintOverlay && hintOverlayReady ? (
-                <div className="pointer-events-none absolute inset-0 z-40 flex items-center justify-center">
-                  <div className="pointer-events-none relative z-20 h-56 w-[min(86%,26rem)] min-w-56 overflow-hidden sm:h-72">
-                    <div className="absolute inset-x-0 top-0 h-full overflow-hidden">
-                      <img
-                        src={hintOverlayAsset ?? undefined}
-                        alt=""
-                        aria-hidden="true"
-                        className="pointer-events-none absolute left-[7%] top-0 h-auto w-[86%] max-w-none object-top"
-                      />
-                    </div>
-                    <div className="absolute bottom-0 left-0 right-0 z-20 animate-event-in rounded-3xl border-[7px] border-[#15191c] bg-white px-5 py-2 text-center text-[#15191c] shadow-[0_10px_30px_rgba(0,0,0,0.45)] sm:px-10 sm:py-3">
-                      <div className="font-persian relative z-40 flex items-center justify-center gap-2 text-2xl font-black uppercase leading-none sm:gap-3 sm:text-5xl">
-                        <span>{hintOverlay.word}</span>
-                        <span
-                          className={
-                            hintOverlay.team === "blue"
-                              ? "text-[#159dce]"
-                              : "text-[#d66055]"
-                          }
-                        >
-                          {hintOverlay.number}
-                        </span>
+              <div className="flex self-center items-center justify-center gap-5 px-2 py-1">
+                <div className="game-score game-score-blue min-w-10 text-center text-[2.8rem] font-black leading-none tracking-[-0.08em] tabular-nums text-white">
+                  {blueCardsRemaining}
+                </div>
+                <TeamCardStack
+                  team="blue"
+                  remainingCards={blueCardsRemaining}
+                  theme={state.game.theme}
+                />
+              </div>
+              <SpymasterPanel
+                team="blue"
+                theme={state.game.theme}
+                ownerIds={state.room.ownerIds}
+                player={blueSpymaster}
+                active={isBlueTurn}
+                canManagePlayers={isRoomOwner}
+                onPlayerClick={handleGamePlayerClick}
+              />
+              <GameLog
+                entries={gameLog}
+                players={state.room.players}
+                timerDuration={timerDuration}
+                secondsRemaining={gameLogSecondsRemaining}
+                theme={state.game.theme}
+                className="h-28 max-h-28 shrink-0 border-2 border-white/20 bg-[#20252c]/95 shadow-[0_12px_30px_rgba(0,0,0,0.38)]"
+              />
+            </aside>
+
+            <section className="game-board-column">
+              <div className="game-board-stage">
+                <div className="game-turn-overlay">
+                  {!isReconnecting ? (
+                    <TurnBanner
+                      instruction={turnInstruction}
+                      resultReason={
+                        gameFinished ? (gameCompletionLabel ?? undefined) : undefined
+                      }
+                      waitingForPlayer={waitingForSpymaster}
+                      waitingTeam={
+                        isViewerOperative && !hasActiveHint
+                          ? state.game.currentTurn
+                          : undefined
+                      }
+                      showConfirmHint={
+                        isViewerOperative && hasActiveHint && selectedCardActive
+                      }
+                    />
+                  ) : null}
+                </div>
+                <div
+                  className="game-board-anchor"
+                  data-game-board-anchor
+                >
+                  <GameBoardSurface
+                    game={state.game}
+                    viewerPlayerId={viewerPlayer?.userId}
+                    canSelectCard={canSelectCard}
+                    onSelectCard={handleSelectCard}
+                    onConfirmCard={handleConfirmCard}
+                    selectedHintCardIds={selectedHintCardIds}
+                    onToggleHintCard={
+                      state.game.role === "spymaster"
+                        ? handleToggleHintCard
+                        : undefined
+                    }
+                    hideWords={false}
+                    revealAllWords={gameFinished}
+                    selectedPlayersByCard={visibleSelectedPlayersByCard}
+                    ownerIds={state.room.ownerIds}
+                    wrongCardIndex={wrongCardIndex}
+                    cardFeedback={cardFeedback}
+                  />
+                  {hintOverlay && hintOverlayReady ? (
+                    <div className="pointer-events-none absolute inset-0 z-40 flex items-center justify-center">
+                      <div className="pointer-events-none relative z-20 h-56 w-[min(86%,26rem)] min-w-56 overflow-hidden sm:h-72">
+                        <div className="absolute inset-x-0 top-0 h-full overflow-hidden">
+                          <img
+                            src={hintOverlayAsset ?? undefined}
+                            alt=""
+                            aria-hidden="true"
+                            className="pointer-events-none absolute left-[7%] top-0 h-auto w-[86%] max-w-none object-top"
+                          />
+                        </div>
+                        <div className="absolute bottom-0 left-0 right-0 z-20 animate-event-in rounded-3xl border-[7px] border-[#15191c] bg-white px-5 py-2 text-center text-[#15191c] shadow-[0_10px_30px_rgba(0,0,0,0.45)] sm:px-10 sm:py-3">
+                          <div className="font-persian relative z-40 flex items-center justify-center gap-2 text-2xl font-black uppercase leading-none sm:gap-3 sm:text-5xl">
+                            <span>{hintOverlay.word}</span>
+                            <span
+                              className={
+                                hintOverlay.team === "blue"
+                                  ? "text-[#159dce]"
+                                  : "text-[#d66055]"
+                              }
+                            >
+                              {hintOverlay.number}
+                            </span>
+                          </div>
+                        </div>
                       </div>
                     </div>
+                  ) : null}
+                </div>
+              </div>
+            </section>
+
+            <aside className="hidden min-h-0 flex-col gap-1 overflow-hidden sm:flex">
+              <TeamPanel
+                team="red"
+                theme={state.game.theme}
+                ownerIds={state.room.ownerIds}
+                remainingCards={redCardsRemaining}
+                operatives={redOperatives}
+                active={isRedTurn}
+                canManagePlayers={isRoomOwner}
+                onPlayerClick={handleGamePlayerClick}
+                className="h-24 shrink-0"
+              />
+              <div className="flex self-center items-center justify-center gap-5 px-2 py-1">
+                <TeamCardStack
+                  team="red"
+                  remainingCards={redCardsRemaining}
+                  theme={state.game.theme}
+                />
+                <div className="game-score game-score-red min-w-10 text-center text-[2.8rem] font-black leading-none tracking-[-0.08em] tabular-nums text-white">
+                  {redCardsRemaining}
+                </div>
+              </div>
+              <SpymasterPanel
+                team="red"
+                theme={state.game.theme}
+                ownerIds={state.room.ownerIds}
+                player={redSpymaster}
+                active={isRedTurn}
+                canManagePlayers={isRoomOwner}
+                onPlayerClick={handleGamePlayerClick}
+              />
+            </aside>
+          </div>
+        </main>
+
+        <footer className="gameplay-action-dock">
+          <div className="gameplay-action-content">
+            {gameFinished ? (
+              <section className="game-finish-sheet">
+                <div className="game-finish-title">
+                  <div className="text-sm font-black uppercase leading-tight">
+                    {state.game.winningTeam
+                      ? `${state.game.winningTeam} wins`
+                      : "No winner"}
+                  </div>
+                  <div className="text-[10px] font-semibold leading-tight text-white/70">
+                    {finishReason}
                   </div>
                 </div>
-              ) : null}
-            </div>
-            {gameFinished && isRoomOwner ? (
-              <div className="relative mt-2 grid grid-cols-2 gap-2 px-1">
                 <button
                   type="button"
-                  onClick={() => setEndGameConfirmation("rematch")}
-                  className="flex h-11 w-full items-center justify-center rounded-xl border-2 border-[#9be783] bg-[#35b94b] px-2 text-[10px] font-black uppercase tracking-[0.04em] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_3px_0_#247b35] transition hover:brightness-110 active:translate-y-0.5 active:shadow-[inset_0_1px_0_rgba(255,255,255,0.2),0_1px_0_#247b35]"
+                  aria-label={
+                    inspectFinishedBoard
+                      ? "Hide finished board"
+                      : "Show finished board"
+                  }
+                  aria-pressed={inspectFinishedBoard}
+                  onClick={() =>
+                    setInspectFinishedBoard((current) => !current)
+                  }
+                  className="rounded-lg border border-white/30 bg-white/10 px-2 text-[10px] font-bold text-white"
                 >
-                  Quick rematch
+                  <span className="game-finish-toggle-label">
+                    <span
+                      aria-hidden={inspectFinishedBoard}
+                      className={inspectFinishedBoard ? "opacity-0" : "opacity-100"}
+                    >
+                      Board
+                    </span>
+                    <span
+                      aria-hidden={!inspectFinishedBoard}
+                      className={inspectFinishedBoard ? "opacity-100" : "opacity-0"}
+                    >
+                      Hide
+                    </span>
+                  </span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setEndGameConfirmation("lobby")}
-                  className="flex h-11 w-full items-center justify-center rounded-xl border-2 border-white/75 bg-white px-2 text-[10px] font-black uppercase tracking-[0.04em] text-[#28618d] shadow-[0_3px_0_rgba(0,0,0,0.22)] transition hover:bg-[#f1f6f8] active:translate-y-0.5 active:shadow-[0_1px_0_rgba(0,0,0,0.22)]"
-                >
-                  Return to lobby
-                </button>
-                {endGameConfirmation ? (
+                {isRoomOwner ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setEndGameConfirmation("rematch")}
+                      className="rounded-lg border border-[#9be783] bg-[#35b94b] px-2 text-[10px] font-black uppercase text-white"
+                    >
+                      Replay
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEndGameConfirmation("lobby")}
+                      className="rounded-lg border border-white/70 bg-white px-2 text-[10px] font-black uppercase text-[#28618d]"
+                    >
+                      Lobby
+                    </button>
+                  </>
+                ) : null}
+                {endGameConfirmation && isRoomOwner ? (
                   <div
                     role="dialog"
                     aria-modal="true"
-                    className="absolute bottom-[calc(100%+0.5rem)] left-1/2 z-50 w-[calc(100%-0.5rem)] max-w-xs -translate-x-1/2 rounded-2xl border-2 border-white/25 bg-[#292929] p-4 text-white shadow-[0_12px_30px_rgba(0,0,0,0.55)]"
+                    className="game-finish-confirmation rounded-2xl border-2 border-white/25 bg-[#292929] p-4 text-white shadow-[0_12px_30px_rgba(0,0,0,0.55)]"
                   >
                     <h2 className="text-base font-black">
                       {endGameConfirmation === "rematch"
-                        ? "Start a quick rematch?"
+                        ? "Start a quick replay?"
                         : "Return to lobby?"}
                     </h2>
                     <p className="mt-2 text-sm text-white/75">
                       {endGameConfirmation === "rematch"
-                        ? "The current game will end and a new board will be created."
-                        : "The game will end and every player will return to the lobby."}
+                        ? "A new board will be created for the next game."
+                        : "Every player will return to the lobby."}
                     </p>
                     <div className="mt-4 flex justify-end gap-2">
                       <button
@@ -1717,9 +1843,13 @@ export function GamePage({
                     </div>
                   </div>
                 ) : null}
-              </div>
-            ) : null}
-            {canSubmitHint ? (
+                {inspectFinishedBoard ? (
+                  <div className="game-finish-summary" role="status">
+                    25 cards | all colors revealed
+                  </div>
+                ) : null}
+              </section>
+            ) : canSubmitHint ? (
               <HintComposer
                 word={hintDraft.word}
                 number={hintDraft.number}
@@ -1729,69 +1859,49 @@ export function GamePage({
                 }
                 onNumberChange={handleHintNumberChange}
                 onSubmit={() => {
-                  playActionSound("hint", state.game?.theme ?? "classic");
+                  playActionSound("hint", state.game.theme);
                   submitHint(hintDraft.word, hintDraft.number);
                 }}
               />
-            ) : null}
-            <TurnActionBar
-              hintWord={state.game.currentHintWord}
-              hintNumber={state.game.currentHintNumber}
-              canPass={canPassTurn}
-              canTake={canTakeTurn}
-              onPass={() => {
-                playActionSound("pass", state.game?.theme ?? "classic");
-                passTurn();
-              }}
-              onTake={() => {
-                playActionSound("take", state.game?.theme ?? "classic");
-                takeTurn();
-              }}
-            />
-          </div>
-
-          <div className="hidden min-h-0 flex-col gap-1 overflow-hidden sm:flex">
-            <TeamPanel
-              team="red"
-              theme={state.game?.theme}
-              ownerIds={state.room?.ownerIds ?? []}
-              remainingCards={redCardsRemaining}
-              operatives={redOperatives}
-              active={isRedTurn}
-              canManagePlayers={isRoomOwner}
-              onPlayerClick={handleGamePlayerClick}
-              className="h-24 shrink-0"
-            />
-            <div className="flex self-center items-center justify-center gap-5 px-2 py-1">
-              <TeamCardStack
-                team="red"
-                remainingCards={redCardsRemaining}
-                theme={state.game?.theme}
+            ) : isViewerOperative && hasActiveHint ? (
+              <TurnActionBar
+                hintWord={state.game.currentHintWord}
+                hintNumber={state.game.currentHintNumber}
+                canPass={canPassTurn}
+                canTake={canTakeTurn}
+                onPass={() => {
+                  playActionSound("pass", state.game.theme);
+                  passTurn();
+                }}
+                onTake={() => {
+                  playActionSound("take", state.game.theme);
+                  takeTurn();
+                }}
               />
-              <div className="game-score game-score-red text-[2.8rem] font-black leading-none tracking-[-0.08em] text-white">
-                {redCardsRemaining}
+            ) : (
+              <div
+                className="flex h-12 w-full items-center justify-center rounded-2xl border border-white/20 bg-black/20 px-3 text-center text-sm font-bold text-white/80"
+                role="status"
+                aria-live="polite"
+              >
+                {dockStatus}
               </div>
-            </div>
-            <SpymasterPanel
-              team="red"
-              theme={state.game?.theme}
-              ownerIds={state.room?.ownerIds ?? []}
-              player={redSpymaster}
-              active={isRedTurn}
-              canManagePlayers={isRoomOwner}
-              onPlayerClick={handleGamePlayerClick}
-            />
-            <GameLog
-              entries={gameLog}
-              players={state.room?.players ?? []}
-              timerDuration={timerDuration}
-              secondsRemaining={gameLogSecondsRemaining}
-              theme={state.game?.theme}
-              className="h-28 max-h-28 shrink-0 border-2 border-white/20 bg-[#20252c]/95 shadow-[0_12px_30px_rgba(0,0,0,0.38)]"
-            />
+            )}
           </div>
-        </div>
+        </footer>
       </div>
-    </PageContainer>
+
+      <div
+        className={`gameplay-floating-notice ${showReconnectNotice ? "is-visible" : ""}`}
+        role="status"
+        aria-live="polite"
+      >
+        {isReconnecting
+          ? "Syncing game state"
+          : appState.socket.connectionState === "resumed"
+            ? "Connection resumed"
+            : ""}
+      </div>
+    </div>
   );
 }

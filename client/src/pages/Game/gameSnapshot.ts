@@ -4,6 +4,7 @@ import type { GameStateSnapshot } from "@/../shared/src/types/socket";
 export function hydrateGameSnapshot(snapshot: GameStateSnapshot): {
   room: GameStateSnapshot["room"];
   game: GameView;
+  serverTime: string;
 } {
   const game = {
     ...snapshot.game,
@@ -17,6 +18,9 @@ export function hydrateGameSnapshot(snapshot: GameStateSnapshot): {
       : null,
     turnStartedAt: snapshot.game.turnStartedAt
       ? new Date(snapshot.game.turnStartedAt)
+      : null,
+    turnEndsAt: snapshot.game.turnEndsAt
+      ? new Date(snapshot.game.turnEndsAt)
       : null,
     selectedAt: snapshot.game.selectedAt
       ? new Date(snapshot.game.selectedAt)
@@ -45,5 +49,5 @@ export function hydrateGameSnapshot(snapshot: GameStateSnapshot): {
     })),
   } as GameView;
 
-  return { room: snapshot.room, game };
+  return { room: snapshot.room, game, serverTime: snapshot.serverTime };
 }

@@ -63,6 +63,8 @@ export interface SpymasterCard extends PublicCard {
 export interface Game {
   theme?: GameTheme;
   id?: string;
+  gameId?: string;
+  turnId?: string;
   roomId: string;
   stateVersion: number;
   status: GameStatus;
@@ -78,6 +80,7 @@ export interface Game {
   phase?: GamePhase;
   phaseStartedAt?: Date | null;
   turnStartedAt?: Date | null;
+  turnEndsAt?: Date | null;
   hintHistory: HintEntry[];
   rounds?: GameRound[];
   selectedCardId: string | null;
@@ -94,6 +97,8 @@ export interface Game {
 export interface GameViewBase {
   theme: GameTheme;
   id?: string;
+  gameId?: string;
+  turnId?: string;
   roomId: string;
   stateVersion: number;
   status: GameStatus;
@@ -109,6 +114,7 @@ export interface GameViewBase {
   phase?: GamePhase;
   phaseStartedAt?: Date | null;
   turnStartedAt?: Date | null;
+  turnEndsAt?: Date | null;
   hintHistory: HintEntry[];
   rounds?: GameRound[];
   selectedCardId: string | null;

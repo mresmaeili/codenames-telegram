@@ -1,4 +1,5 @@
 import { Schema, model, type Document, type Model } from "mongoose";
+import { randomUUID } from "node:crypto";
 
 import type {
   Game,
@@ -37,6 +38,17 @@ const gameSchema = new Schema<GameDocument>(
       type: String,
       required: true,
       index: true,
+    },
+    gameId: {
+      type: String,
+      required: true,
+      default: randomUUID,
+      index: true,
+    },
+    turnId: {
+      type: String,
+      required: true,
+      default: randomUUID,
     },
     theme: {
       type: String,
@@ -110,6 +122,10 @@ const gameSchema = new Schema<GameDocument>(
     turnStartedAt: {
       type: Date,
       default: Date.now,
+    },
+    turnEndsAt: {
+      type: Date,
+      default: null,
     },
     hintHistory: {
       type: [
