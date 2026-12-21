@@ -60,6 +60,8 @@ export function SpymasterCard({
   onClick,
 }: SpymasterCardProps) {
   const tileStyle = tileStyles[color];
+  const colorLabel =
+    color === "assassin" ? "Trap" : color === "neutral" ? "Neutral" : color;
   const stackOverlayAnimation =
     color === "blue"
       ? "animate-stack-card-overlay-blue"
@@ -85,7 +87,7 @@ export function SpymasterCard({
     <div
       className={`game-card-surface game-card-theme-${theme ?? "classic"} relative flex aspect-square items-center justify-center rounded-[7px] border ${selected ? "game-card-spymaster-selected border-[#76f21b]" : tileStyle.tile} shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3),0_5px_10px_rgba(0,0,0,0.24)] transition duration-200 ease-out ${revealed ? "opacity-90 animate-reveal-card" : ""}`}
       role="img"
-      aria-label={`${word} (${color})`}
+      aria-label={`${word} (${colorLabel})`}
     >
       {revealed && (color === "blue" || color === "red") ? (
         <div

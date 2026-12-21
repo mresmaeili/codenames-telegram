@@ -325,8 +325,8 @@ export function LobbyPage({ roomCode, onLeave, onGameStart }: LobbyPageProps) {
           {[
             ["blue", "operative", "Blue operatives"],
             ["red", "operative", "Red operatives"],
-            ["blue", "spymaster", "Blue spymasters"],
-            ["red", "spymaster", "Red spymasters"],
+            ["blue", "spymaster", "Blue cluegivers"],
+            ["red", "spymaster", "Red cluegivers"],
           ].map(([team, role, label]) => (
             <button
               key={`${team}-${role}`}
@@ -573,7 +573,7 @@ export function LobbyPage({ roomCode, onLeave, onGameStart }: LobbyPageProps) {
             {settingsForm.timer !== "none" ? (
               <div className="grid grid-cols-2 gap-3">
                 {[
-                  ["Spymaster timer", settingsForm.spymasterTimer],
+                  ["Cluegiver timer", settingsForm.spymasterTimer],
                   ["Operative timer", settingsForm.operativeTimer],
                 ].map(([label, value]) => (
                   <div
@@ -594,7 +594,7 @@ export function LobbyPage({ roomCode, onLeave, onGameStart }: LobbyPageProps) {
                         setSettingsForm((current) => ({
                           ...current,
                           timer: "90",
-                          ...(label === "Spymaster timer"
+                          ...(label === "Cluegiver timer"
                             ? { spymasterTimer: nextValue }
                             : { operativeTimer: nextValue }),
                         }));
@@ -937,8 +937,8 @@ export function LobbyPage({ roomCode, onLeave, onGameStart }: LobbyPageProps) {
 
     try {
       await navigator.share({
-        title: `Join Codenames room ${room?.roomCode}`,
-        text: "Join my Codenames room.",
+        title: `Join Words room ${room?.roomCode}`,
+        text: "Join my Words room.",
         url: inviteUrl,
       });
     } catch {

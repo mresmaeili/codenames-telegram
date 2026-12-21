@@ -105,7 +105,7 @@ function TeamRoleSection({
 }) {
   const panelClasses = `lobby-team-card ${team === "blue" ? "lobby-team-card-blue" : "lobby-team-card-red"} ${theme === "persian" ? "lobby-team-card-persian" : ""} rounded-xl border-2 p-2 text-white shadow-[inset_0_0_0_1px_rgba(255,255,255,0.25),0_8px_16px_rgba(0,0,0,0.3)] ${activeTeam === team && activeRole === role ? "border-[#76f21b]" : team === "blue" ? "border-[#75eaff]/70" : "border-[#ffc2aa]/80"}`;
 
-  const label = role === "operative" ? "Operatives" : "Spymasters";
+  const label = role === "operative" ? "Operatives" : "Cluegivers";
   const isPending =
     pendingAssignment?.team === team && pendingAssignment?.role === role;
 

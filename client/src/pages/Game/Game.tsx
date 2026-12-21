@@ -121,7 +121,7 @@ function GameMetaSummary({
       </div>
       {spymasterSecondsRemaining !== null ? (
         <div className="rounded-2xl bg-white/10 px-3 py-2">
-          Spymaster: {spymasterSecondsRemaining}s
+          Cluegiver: {spymasterSecondsRemaining}s
         </div>
       ) : null}
       {operativeSecondsRemaining !== null ? (
@@ -254,8 +254,8 @@ function PlayerAssignmentPopupContent({
         {[
           ["blue", "operative", "Blue operatives"],
           ["red", "operative", "Red operatives"],
-          ["blue", "spymaster", "Blue spymasters"],
-          ["red", "spymaster", "Red spymasters"],
+          ["blue", "spymaster", "Blue cluegivers"],
+          ["red", "spymaster", "Red cluegivers"],
         ].map(([team, role, label]) => (
           <button
             key={`${team}-${role}`}
@@ -1237,7 +1237,7 @@ export function GamePage({
           ? selectedCardActive
             ? "Tap the hand button to confirm, or tap the word again to remove it"
             : "Tap to choose a word"
-          : "Wait for your spymaster to give you a clue"
+          : "Wait for your cluegiver to give you a clue"
         : "Watch the turn";
   function handleResetTeams() {
     if (!socket || !state.room || !user) return;

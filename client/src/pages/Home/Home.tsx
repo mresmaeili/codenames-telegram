@@ -75,8 +75,8 @@ export function HomePage() {
       );
     }
     document.title = hasPrivateRoom
-      ? "Private Room | Codenames Telegram Mini App"
-      : "کدنیمز فارسی | بازی کلمات گروهی با دوستان";
+      ? "Private Room | Words Telegram Mini App"
+      : "Words | بازی کلمات گروهی با دوستان";
   }, [roomCode]);
 
   useEffect(() => {
@@ -389,35 +389,29 @@ export function HomePage() {
   if (!loading && !error && !user) {
     return (
       <PageContainer>
-        <div className="relative flex min-h-[100dvh] w-full items-center justify-center overflow-hidden bg-[radial-gradient(circle_at_50%_0%,#1e9fdf_0%,transparent_42%),linear-gradient(160deg,#07538f_0%,#0b78b7_46%,#ff824a_100%)] px-3 py-6 sm:px-6">
-          <div className="pointer-events-none absolute inset-0 opacity-20 [background-image:linear-gradient(115deg,transparent_20%,rgba(255,255,255,0.3)_21%,transparent_23%,transparent_48%,rgba(255,255,255,0.18)_49%,transparent_51%)] [background-size:320px_240px]" />
-          <main className="relative w-full max-w-xl rounded-[30px] border border-white/20 bg-[#0c70b4]/90 px-4 py-6 text-white shadow-[0_24px_60px_rgba(3,25,52,0.35)] backdrop-blur-sm sm:px-8 sm:py-8">
+        <div className="flex min-h-[100dvh] w-full items-center justify-center bg-[#273238] px-3 py-4 sm:px-6">
+          <main className="w-full max-w-md rounded-[28px] border border-[#d8c9b5] bg-[#f4ecdf] px-4 py-5 text-[#263238] shadow-[0_16px_40px_rgba(25,29,32,0.3)] sm:px-6 sm:py-6">
             <header className="text-center">
-              <p className="text-[11px] font-black uppercase tracking-[0.28em] text-white/75">
-                Play the classic board game online
+              <p className="text-[10px] font-black uppercase tracking-[0.24em] text-[#a84b36]">
+                REAL-TIME WORD GAME
               </p>
-              <h1 className="mt-2 text-4xl font-black uppercase tracking-[0.03em] text-white drop-shadow-[0_3px_0_rgba(0,0,0,0.18)] sm:text-6xl">
-                Codenames <span className="text-[#ffb21c]">Online</span>
+              <h1 className="mt-1 text-4xl font-black tracking-[-0.05em] text-[#263238]">
+                Words
               </h1>
             </header>
 
-            <section className="mt-6 rounded-[26px] border border-white/10 bg-[#102d49]/85 p-5 text-left shadow-inner sm:p-6">
-              <h2 className="text-2xl font-black text-white">How to play</h2>
-              <ol className="mt-3 space-y-1.5 text-sm font-semibold leading-6 text-white/90 sm:text-base">
-                <li>1. Enter your nickname to enter the game.</li>
-                <li>2. Create a room or join your friends.</li>
-                <li>3. Share the room code with your team.</li>
-                <li>4. Give clever clues and find your words.</li>
+            <section className="mt-4 rounded-2xl border border-[#d8c9b5] bg-[#e9dfd0] p-4 text-left shadow-[inset_0_1px_0_rgba(255,255,255,0.7)]">
+              <h2 className="text-lg font-black text-[#263238]">How to play</h2>
+              <ol className="mt-2 space-y-1 text-sm font-medium leading-5 text-[#5f6868]">
+                <li>Create a room or join your friends.</li>
+                <li>Share clues and find your team&apos;s words.</li>
               </ol>
-              <p className="mt-5 text-sm font-semibold text-white/70">
-                Ready when your team is.
-              </p>
             </section>
 
-            <form onSubmit={submitGuestLogin} className="mt-6 space-y-3">
+            <form onSubmit={submitGuestLogin} className="mt-4 space-y-3">
               <label
                 htmlFor="guestName"
-                className="block text-center text-lg font-bold text-white"
+                className="block text-sm font-bold text-[#6f6256]"
               >
                 Enter your nickname
               </label>
@@ -428,14 +422,14 @@ export function HomePage() {
                 placeholder="Nickname"
                 maxLength={24}
                 autoComplete="nickname"
-                className="w-full rounded-2xl border-2 border-white/70 bg-white px-4 py-3 text-lg text-[#18324d] shadow-[0_4px_10px_rgba(0,0,0,0.18)] outline-none placeholder:text-[#8190a1] focus:border-[#ffcf55]"
+                className="w-full rounded-xl border border-[#bda98f] bg-[#fffaf2] px-3 py-2.5 text-base text-[#263238] placeholder:text-[#8b8177] outline-none focus:border-[#b86b52] focus:ring-2 focus:ring-[#b86b52]/20"
               />
               <button
                 type="submit"
                 disabled={loading || guestName.trim().length < 2}
-                className="w-full rounded-2xl border-2 border-[#a7ef62] bg-[#29c500] px-4 py-3 text-xl font-black uppercase tracking-[0.04em] text-white shadow-[0_5px_0_#159500,0_9px_18px_rgba(0,0,0,0.22)] transition hover:bg-[#35d20a] active:translate-y-1 active:shadow-[0_2px_0_#159500] disabled:cursor-not-allowed disabled:opacity-55"
+                className="w-full rounded-xl border border-[#a92d1d] bg-[#c7432c] px-3 py-2.5 text-base font-bold text-white shadow-[0_3px_0_#8f2417] transition hover:bg-[#b93421] active:translate-y-0.5 active:shadow-[0_2px_0_#8f2417] disabled:cursor-not-allowed disabled:opacity-60"
               >
-                {loading ? "Entering..." : "Enter game"}
+                {loading ? "Entering..." : "Enter Lobby"}
               </button>
             </form>
           </main>
@@ -462,18 +456,18 @@ export function HomePage() {
               A social word game
             </p>
             <h1 className="text-3xl font-black tracking-[-0.05em] text-[#263238] sm:text-5xl">
-              Codenames
+              Words
             </h1>
             <p className="mx-auto max-w-md text-sm leading-6 text-[#5f6868] sm:text-base">
-              Give clever clues, find your team&apos;s words, and play together.
+              One clue. One number. Outsmart the other team.
             </p>
           </div>
 
           {!roomCode ? (
             <section className="sr-only" lang="fa" aria-label="معرفی بازی">
-              <h2>کدنیمز فارسی | بازی کلمات گروهی با دوستان</h2>
+              <h2>Words | بازی کلمات گروهی با دوستان</h2>
               <p>
-                کدنیمز فارسی یک بازی کلمات گروهی آنلاین برای بازی با دوستان است.
+                Words یک بازی کلمات گروهی آنلاین برای بازی با دوستان است.
                 بازیکنان در دو تیم رقابت می‌کنند، سرنخ‌های خلاقانه می‌دهند و با
                 همکاری یکدیگر کلمات درست را حدس می‌زنند. یک اتاق بسازید و دوستان
                 خود را برای یک بازی دوستانه دعوت کنید.

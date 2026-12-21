@@ -11,7 +11,7 @@ const importMetaEnv = import.meta.env as ImportMetaEnvShape;
 const isProduction = importMetaEnv.MODE === "production";
 
 export const env = {
-  APP_NAME: importMetaEnv.VITE_APP_NAME ?? "Codenames Telegram Mini App",
+  APP_NAME: importMetaEnv.VITE_APP_NAME ?? "Words Telegram Mini App",
   API_BASE_URL:
     importMetaEnv.VITE_API_BASE_URL ??
     (isProduction ? window.location.origin : "http://localhost:3001"),

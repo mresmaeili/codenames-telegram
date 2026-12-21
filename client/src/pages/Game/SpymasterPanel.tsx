@@ -51,7 +51,7 @@ export function SpymasterPanel({
       <div
         className={`${compact ? "text-[7px]" : "text-[8px]"} text-center font-black uppercase tracking-[0.14em] text-white/85`}
       >
-        Spymasters
+        Cluegivers
       </div>
       <div
         className={`${compact ? "mt-0" : "mt-1"} flex flex-col items-center justify-center gap-0.5`}
@@ -62,7 +62,7 @@ export function SpymasterPanel({
           disabled={!canManagePlayers || !player}
           className={`game-spymaster-avatar ${compact ? "game-spymaster-avatar-compact" : ""} relative flex ${compact ? "size-7 min-h-7 min-w-7 max-h-7 max-w-7" : "size-9 min-h-9 min-w-9 max-h-9 max-w-9"} shrink-0 items-center justify-center overflow-visible rounded-full border p-0 leading-none ${styles.avatar} bg-white/10 shadow-[0_4px_12px_rgba(0,0,0,0.25)]`}
           aria-label={
-            player ? `Manage ${player.displayName}` : `No ${team} spymaster`
+            player ? `Manage ${player.displayName}` : `No ${team} cluegiver`
           }
         >
           {player ? (

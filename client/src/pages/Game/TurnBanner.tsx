@@ -37,7 +37,7 @@ export function TurnBanner({
           </span>
         ) : (
           <span className="min-w-0 max-w-full truncate whitespace-nowrap">
-            {waitingTeam.toUpperCase()} TEAM NEEDS A SPYMASTER
+            {waitingTeam.toUpperCase()} TEAM NEEDS A CLUEGIVER
           </span>
         )
       ) : showConfirmHint ? (
