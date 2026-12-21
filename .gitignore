@@ -16,3 +16,9 @@ yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 docker-compose.yml
+
+# Local AI-maintenance project status documents
+ROADMAP.md
+roadmap.md
+PROGRESS.md
+progress.md

@@ -1,23 +1,40 @@
 # Codenames Telegram Mini App
 
-Monorepo scaffold for the Codenames Telegram Mini App MVP.
+Server-authoritative Codenames MVP for Telegram with real-time rooms.
 
-## Repository Layout
+Live: https://app.radwebstudio.ir/
 
-- `client/` - React frontend
-- `server/` - future Express backend
-- `shared/` - shared code for both applications
-- `docs/` - project documentation
-- `.github/` - repository instructions and workflows
+## Stack
 
-## Client
+- React, Vite, TypeScript, Tailwind
+- Express, Socket.IO, MongoDB/Mongoose
+- Oracle Cloud, Nginx, PM2
 
-The client is a Vite React + TypeScript app with Tailwind CSS v4.
+## Layout
 
-### Commands
+- `client/` - frontend
+- `server/` - API, sockets, game engine, and models
+- `shared/` - types and constants
+- `docs/` - deployment documentation
 
-- `npm install`
-- `npm run dev`
-- `npm run build`
+## Commands
 
-Live at https://app.radwebstudio.ir/
+Requires Node.js 20.19+.
+
+- Install: `npm install`
+- Develop: `npm run dev`
+- Build: `npm run build`
+- Test: `npm run test`
+- Typecheck: `npm run lint`
+
+See [Deployment Guide](docs/DEPLOYMENT.md).
+
+## MVP Status
+
+- Telegram auth and live room flow are implemented.
+- Game rules and results are enforced by the server.
+- Replay, ownership controls, mobile UI, and MongoDB startup are implemented.
+- Remaining work: security, reconnect hardening, accessibility, and release validation.
+
+Current roadmap: [roadmap.md](roadmap.md).
+Current progress: [progress.md](progress.md).
