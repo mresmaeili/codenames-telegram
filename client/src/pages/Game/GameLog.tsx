@@ -35,12 +35,15 @@ interface GameLogRound {
 }
 
 function formatTimer(seconds: number): string {
-  const clampedSeconds = Number.isFinite(seconds) ? Math.max(0, seconds) : 0;
-  const minutes = Math.floor(clampedSeconds / 60)
+  const safeSeconds = Number.isFinite(seconds) ? Math.trunc(seconds) : 0;
+  const absoluteSeconds = Math.abs(safeSeconds);
+  const minutes = Math.floor(absoluteSeconds / 60)
     .toString()
     .padStart(2, "0");
-  const remainingSeconds = (clampedSeconds % 60).toString().padStart(2, "0");
-  return `${minutes}:${remainingSeconds}`;
+  const remainingSeconds = (absoluteSeconds % 60)
+    .toString()
+    .padStart(2, "0");
+  return `${safeSeconds < 0 ? "-" : ""}${minutes}:${remainingSeconds}`;
 }
 
 function groupRounds(entries: GameLogEntry[]): GameLogRound[] {
@@ -94,7 +97,7 @@ export function GameLog({
       <div className="mt-0.5 h-5 shrink-0">
         {previewTimerDuration && previewSecondsRemaining !== null ? (
           <div
-            className={`flex h-full items-center justify-center rounded-md border px-1 py-0 text-center leading-none tabular-nums ${previewSecondsRemaining === 0 ? "border-[#ff8f82] bg-[#b9362b] text-white" : "border-[#ffe39a] bg-[#d8b65c] text-[#20160b]"}`}
+            className={`flex h-full items-center justify-center rounded-md border px-1 py-0 text-center leading-none tabular-nums ${previewSecondsRemaining <= 0 ? "border-[#ff8f82] bg-[#b9362b] text-white" : "border-[#ffe39a] bg-[#d8b65c] text-[#20160b]"}`}
           >
             <div className="font-digital tabular-nums text-[clamp(0.7rem,2.5vw,0.85rem)] font-normal leading-none tracking-tight">
               {formatTimer(previewSecondsRemaining)}

@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import test from "node:test";
 
 import { registerRoomSocketHandlers } from "../sockets/room.socket.js";
+import type { GameDocument } from "../models/game.model.js";
 import { createRoomDocument } from "../test-utils/test-helpers.js";
 import { gameRepository } from "../repositories/game.repository.js";
 import { roomRepository } from "../repositories/room.repository.js";
@@ -15,6 +17,7 @@ import {
   getActiveSocketCount,
   markSocketPresence,
   migrateHostOwnership,
+  playerSocketRoom,
 } from "../sockets/room.socket.helpers.js";
 
 interface ConnectedSocketMock {
@@ -34,6 +37,8 @@ function createIoMock(
     }),
     in: () => ({
       fetchSockets: async () => connectedSockets,
+      socketsJoin: () => undefined,
+      socketsLeave: () => undefined,
     }),
   };
 }
@@ -724,6 +729,268 @@ test("registerRoomSocketHandlers completes selection confirmation and reveal", a
   RoomModel.findOne = originalRoomFindOne;
 });
 
+test("rapid confirmation rebases after selection and active role changes update each viewer projection", async () => {
+  const originalFindByCode = roomRepository.findByCode;
+  const originalFindById = gameRepository.findById;
+  const originalFindByRoomId = gameRepository.findByRoomId;
+  const originalUpdate = gameRepository.update;
+  const originalRoomFindOne = RoomModel.findOne;
+  const originalRoomFindById = RoomModel.findById;
+  const originalUserFind = UserModel.find;
+
+  const roomCode = `FAST${Date.now().toString().slice(-2)}`;
+  const emitted: Array<{ event: string; payload: unknown }> = [];
+  const targetedEmitted: Array<{
+    event: string;
+    payload: unknown;
+    target: string;
+  }> = [];
+  const handlers = new Map<string, (payload: unknown) => Promise<void>>();
+  const socket = {
+    data: { telegramId: 10 },
+    join: async () => undefined,
+    leave: async () => undefined,
+    emit: (event: string, payload: unknown) => emitted.push({ event, payload }),
+    on: (event: string, handler: (payload: unknown) => Promise<void>) =>
+      handlers.set(event, handler),
+  } as unknown as Parameters<typeof registerRoomSocketHandlers>[1];
+  const room = createRoomDocument({
+    roomCode,
+    status: "playing",
+    ownerId: 10,
+    ownerIds: [10],
+    players: [
+      {
+        userId: "blue-operative",
+        telegramId: 10,
+        displayName: "Blue operative",
+        team: "blue",
+        role: "operative",
+        joinedAt: new Date(),
+      },
+      {
+        userId: "blue-operative-2",
+        telegramId: 12,
+        displayName: "Blue operative 2",
+        team: "blue",
+        role: "operative",
+        joinedAt: new Date(),
+      },
+      {
+        userId: "red-spymaster",
+        telegramId: 11,
+        displayName: "Red spymaster",
+        team: "red",
+        role: "spymaster",
+        joinedAt: new Date(),
+      },
+    ],
+  });
+  room.save = async () => {
+    room.stateVersion += 1;
+    room.updatedAt = new Date();
+    return room;
+  };
+  const game = {
+    _id: { toString: () => "fast-game-id" },
+    id: "fast-game",
+    gameId: "fast-game",
+    roomId: room._id.toString(),
+    turnId: "fast-turn",
+    stateVersion: 5,
+    status: "active",
+    phase: "operatives",
+    phaseStartedAt: new Date(),
+    turnStartedAt: new Date(),
+    turnEndsAt: new Date(Date.now() + 60_000),
+    currentTurn: "blue",
+    startingTeam: "blue",
+    remainingGuesses: 2,
+    currentHintWord: "forest",
+    currentHintNumber: 1,
+    hintSubmittedAt: new Date(),
+    hintHistory: [],
+    rounds: [],
+    board: Array.from({ length: 25 }, (_, index) => ({
+      word: `word-${index}`,
+      color:
+        index === 0
+          ? "blue"
+          : index < 9
+            ? "red"
+            : index < 17
+              ? "blue"
+              : index < 24
+                ? "neutral"
+                : "assassin",
+      revealed: false,
+    })),
+    selectedCardId: null,
+    selectedByPlayerId: null,
+    selectedAt: null,
+    pendingSelections: [],
+    winningTeam: null,
+    completionReason: null,
+    completedAt: null,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  };
+  let gameWriteCount = 0;
+  const io = {
+    to: (target: string) => ({
+      emit: (event: string, payload: unknown) => {
+        emitted.push({ event, payload });
+        targetedEmitted.push({ event, payload, target });
+      },
+    }),
+    in: () => ({
+      fetchSockets: async () => [],
+      socketsJoin: () => undefined,
+      socketsLeave: () => undefined,
+    }),
+  } as unknown as Parameters<typeof registerRoomSocketHandlers>[0];
+
+  try {
+    roomRepository.findByCode = async () => room;
+    gameRepository.findById = async () => game as unknown as GameDocument;
+    gameRepository.findByRoomId = async () =>
+      game as unknown as GameDocument;
+    gameRepository.update = async (_id, update) => {
+      gameWriteCount += 1;
+      Object.assign(game, update);
+      game.stateVersion += 1;
+      game.updatedAt = new Date();
+      return game as unknown as GameDocument;
+    };
+    RoomModel.findOne = (() => ({ exec: async () => room })) as never;
+    RoomModel.findById = (() => ({ exec: async () => room })) as never;
+    UserModel.find = (() =>
+      ({
+        select: () => ({ exec: async () => [] }),
+      })) as unknown as typeof UserModel.find;
+
+    registerRoomSocketHandlers(io, socket);
+    const selectHandler = handlers.get("game:select");
+    const updateTeamHandler = handlers.get("room:updateTeam");
+    if (!selectHandler || !updateTeamHandler) {
+      throw new Error("Required game and room handlers were not registered.");
+    }
+
+    await selectHandler({
+      gameId: "fast-game",
+      roomCode,
+      telegramId: 10,
+      expectedVersion: 5,
+      turnId: "fast-turn",
+      actionId: "fast-select",
+      cardId: "0",
+      confirm: false,
+    });
+    assert.equal(game.stateVersion, 6);
+
+    await selectHandler({
+      gameId: "fast-game",
+      roomCode,
+      telegramId: 10,
+      expectedVersion: 6,
+      turnId: "fast-turn",
+      actionId: "fast-confirm",
+      cardId: "0",
+      confirm: true,
+    });
+    assert.equal(game.board[0]?.revealed, true);
+    assert.equal(game.stateVersion, 7);
+    assert.equal(gameWriteCount, 2);
+
+    type ProjectedSnapshot = {
+      game: { role: string; board: Array<{ color: string | null }> };
+      room: {
+        stateVersion: number;
+        players: Array<{ telegramId: number; role: string }>;
+      };
+    };
+
+    const assignRole = async (role: "operative" | "spymaster") => {
+      await (
+        updateTeamHandler as (
+          payload: unknown,
+          callback?: (response?: { error?: string }) => void,
+        ) => Promise<void>
+      )(
+        {
+          roomCode,
+          telegramId: 10,
+          team: "blue",
+          role,
+          expectedVersion: room.stateVersion,
+          turnId: `room-${room.stateVersion}`,
+          actionId: `role-${role}-${room.stateVersion}`,
+        },
+        (response) => {
+          if (response?.error) throw new Error(response.error);
+        },
+      );
+    };
+
+    await assignRole("spymaster");
+    const promotedSnapshot = targetedEmitted
+      .filter(
+        (event) =>
+          event.event === "game:state" &&
+          event.target === playerSocketRoom(roomCode, 10),
+      )
+      .map((event) => event.payload as ProjectedSnapshot)
+      .find(
+        (snapshot) =>
+          snapshot.game.role === "spymaster" &&
+          snapshot.room.players.find((player) => player.telegramId === 10)
+            ?.role === "spymaster",
+      );
+    assert.equal(promotedSnapshot?.game.board[1]?.color, "red");
+
+    const operativeSnapshot = targetedEmitted
+      .filter(
+        (event) =>
+          event.event === "game:state" &&
+          event.target === playerSocketRoom(roomCode, 12),
+      )
+      .map((event) => event.payload as ProjectedSnapshot)
+      .find(
+        (snapshot) =>
+          snapshot.game.role === "operative" &&
+          snapshot.room.players.find((player) => player.telegramId === 12)
+            ?.role === "operative",
+      );
+    assert.equal(operativeSnapshot?.game.board[1]?.color, null);
+
+    await assignRole("operative");
+    const demotedSnapshot = targetedEmitted
+      .filter(
+        (event) =>
+          event.event === "game:state" &&
+          event.target === playerSocketRoom(roomCode, 10),
+      )
+      .map((event) => event.payload as ProjectedSnapshot)
+      .find(
+        (snapshot) =>
+          snapshot.game.role === "operative" &&
+          snapshot.room.players.find((player) => player.telegramId === 10)
+            ?.role === "operative" &&
+          snapshot.room.stateVersion === room.stateVersion,
+      );
+    assert.equal(demotedSnapshot?.game.board[1]?.color, null);
+    assert.equal(gameWriteCount, 2);
+  } finally {
+    roomRepository.findByCode = originalFindByCode;
+    gameRepository.findById = originalFindById;
+    gameRepository.findByRoomId = originalFindByRoomId;
+    gameRepository.update = originalUpdate;
+    RoomModel.findOne = originalRoomFindOne;
+    RoomModel.findById = originalRoomFindById;
+    UserModel.find = originalUserFind;
+  }
+});
+
 test("registerRoomSocketHandlers accepts an owner rematch request and initializes a new game", async () => {
   const originalFindByCode = roomRepository.findByCode;
   const originalFindByRoomId = gameRepository.findByRoomId;
@@ -859,4 +1126,210 @@ test("registerRoomSocketHandlers accepts an owner rematch request and initialize
   WordPoolModel.findOne = originalWordPoolFindOne;
   gameRepository.create = originalCreate;
   GameModel.deleteOne = originalDeleteOne;
+});
+
+test("turn commands pass during overtime and only opposing spymasters can take", async () => {
+  const originalFindById = gameRepository.findById;
+  const originalUpdate = gameRepository.update;
+  const originalRoomFindOne = RoomModel.findOne;
+  const originalRoomFindById = RoomModel.findById;
+  const roomCode = `TURN${randomUUID().slice(0, 6).toUpperCase()}`;
+  const room = createRoomDocument({
+    roomCode,
+    players: [
+      {
+        userId: "red-spymaster",
+        telegramId: 10,
+        displayName: "Red Spymaster",
+        team: "red",
+        role: "spymaster",
+        joinedAt: new Date(),
+      },
+      {
+        userId: "red-operative",
+        telegramId: 11,
+        displayName: "Red Operative",
+        team: "red",
+        role: "operative",
+        joinedAt: new Date(),
+      },
+      {
+        userId: "blue-spymaster",
+        telegramId: 12,
+        displayName: "Blue Spymaster",
+        team: "blue",
+        role: "spymaster",
+        joinedAt: new Date(),
+      },
+      {
+        userId: "blue-operative",
+        telegramId: 13,
+        displayName: "Blue Operative",
+        team: "blue",
+        role: "operative",
+        joinedAt: new Date(),
+      },
+    ],
+  });
+  const game = {
+    _id: { toString: () => "turn-game-record" },
+    gameId: "turn-game",
+    turnId: "turn-1",
+    roomId: "room-id",
+    theme: "classic",
+    stateVersion: 0,
+    status: "active",
+    phase: "spymaster",
+    phaseStartedAt: new Date(),
+    turnStartedAt: new Date(),
+    turnEndsAt: new Date(Date.now() + 60_000),
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    board: [{ word: "tree", color: "red", revealed: false }],
+    startingTeam: "red",
+    currentTurn: "red",
+    remainingGuesses: 0,
+    redCardsRemaining: 1,
+    blueCardsRemaining: 0,
+    currentHintWord: null,
+    currentHintNumber: null,
+    hintSubmittedAt: null,
+    hintHistory: [],
+    rounds: [],
+    selectedCardId: "0",
+    selectedByPlayerId: "red-operative",
+    selectedAt: new Date(),
+    pendingSelections: [
+      {
+        cardId: "0",
+        playerId: "red-operative",
+        selectedAt: new Date(),
+      },
+    ],
+    winningTeam: null,
+    completionReason: null,
+    completedAt: null,
+  } as unknown as GameDocument;
+  const emitted: Array<{ event: string; payload: unknown }> = [];
+  const handlers = new Map<
+    string,
+    (
+      payload: unknown,
+      acknowledge?: (error?: { code?: string; message: string }) => void,
+    ) => Promise<void>
+  >();
+  const socketData = { telegramId: 10 };
+  const socket = {
+    data: socketData,
+    join: async () => undefined,
+    leave: async () => undefined,
+    emit: (event: string, payload: unknown) => {
+      emitted.push({ event, payload });
+    },
+    on: (
+      event: string,
+      handler: (...args: unknown[]) => unknown,
+    ) => {
+      handlers.set(event, async (payload, acknowledge) => {
+        await handler(payload, acknowledge);
+      });
+    },
+  } as unknown as Parameters<typeof registerRoomSocketHandlers>[1];
+  const io = createIoMock(
+    emitted,
+    [10, 11, 12, 13].map((telegramId) =>
+      createConnectedSocket(telegramId, emitted),
+    ),
+  ) as unknown as Parameters<typeof registerRoomSocketHandlers>[0];
+
+  gameRepository.findById = async () => game;
+  gameRepository.update = async (_id, update) => {
+    Object.assign(game, update);
+    game.stateVersion += 1;
+    game.turnId = randomUUID();
+    game.updatedAt = new Date();
+    return game;
+  };
+  RoomModel.findOne = (() => ({ exec: async () => room })) as never;
+  RoomModel.findById = (() => ({ exec: async () => room })) as never;
+
+  try {
+    registerRoomSocketHandlers(io, socket);
+    const send = async (event: "game:pass" | "game:take", telegramId: number) => {
+      const handler = handlers.get(event);
+      if (!handler) throw new Error(`${event} handler was not registered.`);
+
+      socketData.telegramId = telegramId;
+      let response: { code?: string; message: string } | undefined;
+      await handler(
+        {
+          gameId: "turn-game",
+          roomCode,
+          telegramId,
+          expectedVersion: game.stateVersion,
+          turnId: game.turnId,
+          actionId: randomUUID(),
+        },
+        (error) => {
+          response = error;
+        },
+      );
+      return response;
+    };
+
+    assert.equal(await send("game:pass", 10), undefined);
+    assert.equal(game.currentTurn, "blue");
+    assert.equal(game.phase, "spymaster");
+    assert.equal(game.stateVersion, 1);
+    assert.ok(game.turnEndsAt && game.turnEndsAt.getTime() > Date.now());
+
+    game.turnEndsAt = new Date(Date.now() - 1);
+    assert.equal(await send("game:pass", 12), undefined);
+    assert.equal(game.currentTurn, "red");
+    assert.equal(game.stateVersion, 2);
+
+    game.turnEndsAt = new Date(Date.now() + 60_000);
+    assert.equal((await send("game:take", 12))?.code, "TURN_NOT_EXPIRED");
+    assert.equal(game.stateVersion, 2);
+
+    game.turnEndsAt = new Date(Date.now() - 1);
+    assert.equal(
+      (await send("game:take", 13))?.code,
+      "NOT_OPPOSING_SPYMASTER",
+    );
+    assert.equal(game.stateVersion, 2);
+
+    assert.equal(await send("game:take", 12), undefined);
+    assert.equal(game.currentTurn, "blue");
+    assert.equal(game.phase, "spymaster");
+    assert.equal(game.stateVersion, 3);
+    assert.notEqual(game.turnId, "turn-1");
+    assert.equal(game.remainingGuesses, 0);
+    assert.equal(game.currentHintWord, null);
+    assert.equal(game.currentHintNumber, null);
+    assert.equal(game.selectedCardId, null);
+    assert.equal(game.selectedByPlayerId, null);
+    assert.equal(game.selectedAt, null);
+    assert.deepEqual(game.pendingSelections, []);
+    assert.ok(game.turnEndsAt && game.turnEndsAt.getTime() > Date.now());
+
+    game.phase = "operatives";
+    game.currentHintWord = "tree";
+    game.currentHintNumber = 1;
+    game.hintSubmittedAt = new Date();
+    game.turnEndsAt = new Date(Date.now() - 1);
+    assert.equal(await send("game:pass", 13), undefined);
+    assert.equal(game.currentTurn, "red");
+    assert.equal(game.stateVersion, 4);
+
+    const stateEvents = emitted.filter(
+      ({ event }) => event === "game:state",
+    );
+    assert.equal(stateEvents.length, 16);
+  } finally {
+    gameRepository.findById = originalFindById;
+    gameRepository.update = originalUpdate;
+    RoomModel.findOne = originalRoomFindOne;
+    RoomModel.findById = originalRoomFindById;
+  }
 });

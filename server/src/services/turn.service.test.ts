@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  applyTurnTake,
   applyTurnOutcome,
   applyTurnPass,
+  validateTurnTake,
   validateTurnPass,
 } from "./turn.service.js";
 
@@ -255,15 +257,16 @@ test("validateTurnPass rejects a pass for a non-active operative", () => {
   assert.equal(validation.error, "Sender must belong to the active team.");
 });
 
-test("validateTurnPass allows an opposing team to take an expired turn", () => {
+test("active spymasters can pass before submitting a clue", () => {
   const validation = validateTurnPass({
     game: {
       status: "active",
       currentTurn: "blue",
-      remainingGuesses: 2,
-      currentHintWord: "forest",
-      currentHintNumber: 1,
-      hintSubmittedAt: new Date("2024-01-01T00:00:00.000Z"),
+      phase: "spymaster",
+      remainingGuesses: 0,
+      currentHintWord: null,
+      currentHintNumber: null,
+      hintSubmittedAt: null,
       board: [{ word: "alpha", color: "blue", revealed: false }],
       selectedCardId: null,
       selectedByPlayerId: null,
@@ -274,18 +277,76 @@ test("validateTurnPass allows an opposing team to take an expired turn", () => {
         {
           userId: "user-2",
           telegramId: 43,
-          displayName: "Red Spymaster",
-          team: "red",
+          displayName: "Blue Spymaster",
+          team: "blue",
           role: "spymaster",
           joinedAt: new Date("2024-01-01T00:00:00.000Z"),
         },
       ],
     },
     senderTelegramId: 43,
-    allowTimeout: true,
   });
 
   assert.equal(validation.ok, true);
+});
+
+test("only the opposing spymaster can take an expired turn", () => {
+  const game = {
+    status: "active" as const,
+    currentTurn: "blue" as const,
+    phase: "operatives" as const,
+    remainingGuesses: 1,
+    currentHintWord: "forest",
+    currentHintNumber: 1,
+    hintSubmittedAt: new Date("2024-01-01T00:00:00.000Z"),
+    board: [{ word: "alpha", color: "blue", revealed: false }],
+    selectedCardId: "0",
+    selectedByPlayerId: "user-1",
+    selectedAt: new Date("2024-01-01T00:00:00.000Z"),
+  };
+  const room = {
+    players: [
+      {
+        userId: "user-2",
+        telegramId: 43,
+        displayName: "Red Spymaster",
+        team: "red" as const,
+        role: "spymaster" as const,
+        joinedAt: new Date("2024-01-01T00:00:00.000Z"),
+      },
+    ],
+  };
+
+  assert.equal(
+    validateTurnTake({
+      game,
+      room,
+      senderTelegramId: 43,
+      timerExpired: false,
+    }).error,
+    "The turn timer has not expired.",
+  );
+  assert.equal(
+    validateTurnTake({
+      game,
+      room,
+      senderTelegramId: 43,
+      timerExpired: true,
+    }).ok,
+    true,
+  );
+
+  const result = applyTurnTake({
+    game,
+    room,
+    senderTelegramId: 43,
+    timerExpired: true,
+  });
+  assert.equal(result.game.currentTurn, "red");
+  assert.equal(result.game.remainingGuesses, 0);
+  assert.equal(result.game.currentHintWord, null);
+  assert.equal(result.game.currentHintNumber, null);
+  assert.equal(result.game.selectedCardId, null);
 });
 
 test("applyTurnPass switches turns and clears the active hint", () => {

@@ -73,7 +73,8 @@ export interface SettingsFormState {
 export function LobbyPage({ roomCode, onLeave, onGameStart }: LobbyPageProps) {
   const { user } = useAuthContext();
   const { session, updateSession } = useSession();
-  const { room, loading, error, refreshLobby } = useLobby({ roomCode });
+  const { room, loading, error, refreshLobby, applyOptimisticRoom } =
+    useLobby({ roomCode });
   const socket = useMemo(() => getSocketClient(), []);
   const { registerPopup, openPopup, closePopup } = useHeaderPopup();
   const toast = useToast();
@@ -810,6 +811,7 @@ export function LobbyPage({ roomCode, onLeave, onGameStart }: LobbyPageProps) {
       return;
     }
 
+    applyOptimisticRoom(user.telegramId, nextTeam, nextRole);
     dispatch(setLobbyPendingAssignment(nextAssignment));
     toast.info("Joining team...");
 

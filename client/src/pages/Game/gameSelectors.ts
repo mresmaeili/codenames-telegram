@@ -45,16 +45,19 @@ export function canSelectCard(
 export function canPassTurn(
   game: GameView | null,
   viewerPlayer: ViewerPlayer,
-  timerExpired: boolean,
 ): boolean {
   if (!game || game.status !== "active") return false;
-  if (timerExpired) {
-    return (
-      viewerPlayer?.team === game.currentTurn &&
-      viewerPlayer.role === "operative"
-    );
-  }
-  return isActiveRole(game, viewerPlayer, "operative") && hasActiveHint(game);
+  const phase =
+    game.phase ??
+    (hasActiveHint(game) ? "operatives" : "spymaster");
+
+  return (
+    (phase === "spymaster" &&
+      isActiveRole(game, viewerPlayer, "spymaster")) ||
+    (phase === "operatives" &&
+      isActiveRole(game, viewerPlayer, "operative") &&
+      hasActiveHint(game))
+  );
 }
 
 export function canTakeTurn(
@@ -64,5 +67,9 @@ export function canTakeTurn(
 ): boolean {
   if (!game || game.status !== "active" || !timerExpired) return false;
   const opposingTeam: Turn = game.currentTurn === "red" ? "blue" : "red";
-  return viewerPlayer?.team === opposingTeam;
+  return Boolean(
+    viewerPlayer?.team === opposingTeam &&
+      viewerPlayer.role === "spymaster" &&
+      game.role === "spymaster",
+  );
 }

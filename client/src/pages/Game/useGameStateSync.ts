@@ -19,7 +19,8 @@ export function useGameStateSync(
   const latestVersionRef = useRef<{
     gameId: string | undefined;
     version: number;
-  }>({ gameId: undefined, version: -1 });
+    roomVersion: number;
+  }>({ gameId: undefined, version: -1, roomVersion: -1 });
 
   useEffect(() => {
     callbackRef.current = { onSnapshot, onSelectionChanged };
@@ -33,19 +34,29 @@ export function useGameStateSync(
       const gameId =
         snapshot.game.gameId ?? snapshot.game.id ?? snapshot.game.roomId;
       const stateVersion = snapshot.game.stateVersion ?? 0;
+      const roomVersion = snapshot.room.stateVersion ?? 0;
       const latest = latestVersionRef.current;
       if (
         !shouldApplyGameState(
-          { gameId: latest.gameId ?? gameId, stateVersion: latest.version },
-          { gameId, stateVersion },
+          {
+            gameId: latest.gameId ?? gameId,
+            stateVersion: latest.version,
+            roomStateVersion: latest.roomVersion,
+          },
+          { gameId, stateVersion, roomStateVersion: roomVersion },
         )
       ) {
         return;
       }
       if (latest.gameId !== gameId) {
-        latestVersionRef.current = { gameId, version: stateVersion };
+        latestVersionRef.current = {
+          gameId,
+          version: stateVersion,
+          roomVersion,
+        };
       } else {
         latest.version = stateVersion;
+        latest.roomVersion = roomVersion;
       }
       callbackRef.current.onSnapshot(hydrateGameSnapshot(snapshot));
     };
@@ -71,10 +82,12 @@ export function useGameStateSync(
           {
             gameId: latest.gameId ?? selection.gameId,
             stateVersion: latest.version,
+            roomStateVersion: latest.roomVersion,
           },
           {
             gameId: selection.gameId,
             stateVersion: selection.stateVersion,
+            roomStateVersion: latest.roomVersion,
           },
         )
       ) {
@@ -83,6 +96,7 @@ export function useGameStateSync(
       latestVersionRef.current = {
         gameId: selection.gameId,
         version: selection.stateVersion,
+        roomVersion: latest.roomVersion,
       };
       callbackRef.current.onSelectionChanged?.({
         gameId: selection.gameId,

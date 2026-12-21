@@ -56,7 +56,15 @@ export interface GamePassInputPayload {
   expectedVersion?: unknown;
   actionId?: unknown;
   turnId?: unknown;
-  timeout?: unknown;
+}
+
+export interface GameTakeInputPayload {
+  gameId?: unknown;
+  roomCode?: unknown;
+  telegramId?: unknown;
+  expectedVersion?: unknown;
+  actionId?: unknown;
+  turnId?: unknown;
 }
 
 export interface MutationMetadata {
@@ -69,7 +77,9 @@ export type MutationErrorCode =
   | "STALE_STATE"
   | "DUPLICATE_ACTION"
   | "INVALID_PHASE"
-  | "FORBIDDEN";
+  | "FORBIDDEN"
+  | "TURN_NOT_EXPIRED"
+  | "NOT_OPPOSING_SPYMASTER";
 
 export interface MutationErrorPayload {
   code: MutationErrorCode;
@@ -106,7 +116,15 @@ export interface GamePassPayload {
   expectedVersion: number;
   actionId: string;
   turnId: string;
-  timeout: boolean;
+}
+
+export interface GameTakePayload {
+  gameId: string;
+  roomCode: string;
+  telegramId: number;
+  expectedVersion: number;
+  actionId: string;
+  turnId: string;
 }
 
 export interface RoomCreatePayload {

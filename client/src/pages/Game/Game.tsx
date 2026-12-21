@@ -28,6 +28,7 @@ import {
   setGameJoinedRoom,
   setGameReconnecting,
   setGameRefreshing,
+  setRoomData,
 } from "@/state/appActions";
 import { getSocketClient } from "@/socket/client";
 import { createRoomMutationMetadata } from "@/socket/mutationMetadata";
@@ -43,6 +44,7 @@ import { getRemainingSeconds } from "../../../../shared/src/utils/game-timer.js"
 import type { Room } from "@/../shared/src/types/room";
 import {
   canPassTurn as canPassTurnForViewer,
+  canTakeTurn as canTakeTurnForViewer,
   canSelectCard as canSelectCardForViewer,
   canSubmitHint as canSubmitHintForViewer,
   hasActiveHint as hasActiveHintForGame,
@@ -486,15 +488,22 @@ export function GamePage({
 
   function applyGameSnapshot(room: Room, game: GameView): boolean {
     const gameId = game.gameId ?? game.id ?? game.roomId;
+    const roomStateVersion = room.stateVersion ?? 0;
     const latest = latestSnapshotRef.current;
     if (
       latest?.gameId === gameId &&
-      game.stateVersion < latest.stateVersion
+      (game.stateVersion < latest.stateVersion ||
+        (game.stateVersion === latest.stateVersion &&
+          roomStateVersion < latest.roomStateVersion))
     ) {
       return false;
     }
 
-    latestSnapshotRef.current = { gameId, stateVersion: game.stateVersion };
+    latestSnapshotRef.current = {
+      gameId,
+      stateVersion: game.stateVersion,
+      roomStateVersion,
+    };
     setState((current) => ({
       room: preserveRoomPresence(room, current.room),
       game,
@@ -509,6 +518,7 @@ export function GamePage({
   const latestSnapshotRef = useRef<{
     gameId: string;
     stateVersion: number;
+    roomStateVersion: number;
   } | null>(null);
   const lastGameStatusRef = useRef<string | null>(null);
   const lastHintIdRef = useRef<string | null>(null);
@@ -559,23 +569,6 @@ export function GamePage({
     state.game?.roomId,
     state.game?.turnId,
   ]);
-
-  useEffect(() => {
-    if (
-      !socket ||
-      !user?.telegramId ||
-      !state.game ||
-      !viewerPlayer ||
-      state.game.role === viewerPlayer.role
-    ) {
-      return;
-    }
-
-    socket.emit("game:sync", {
-      roomCode,
-      telegramId: user.telegramId,
-    });
-  }, [roomCode, socket, state.game, user?.telegramId, viewerPlayer]);
 
   useGameStateSync(
     socket,
@@ -1162,19 +1155,20 @@ export function GamePage({
   const hasActiveHint = hasActiveHintForGame(state.game);
   const canSubmitHintForState = canSubmitHintForViewer(state.game, viewerPlayer);
   const canSelectCardForState = canSelectCardForViewer(state.game, viewerPlayer);
-  const activeSecondsRemaining = isActiveSpymaster
-    ? spymasterSecondsRemaining
-    : operativeSecondsRemaining;
   const gameLogSecondsRemaining =
     state.game?.phase === "operatives"
       ? operativeSecondsRemaining
       : spymasterSecondsRemaining;
-  const timerExpired = activeSecondsRemaining === 0;
-  const canSubmitHint = canSubmitHintForState && !timerExpired;
-  const canSelectCard = canSelectCardForState && !timerExpired;
-  const canPassTurn =
-    !timerExpired && canPassTurnForViewer(state.game, viewerPlayer, false);
-  const canTakeTurn = false;
+  const timerExpired =
+    gameLogSecondsRemaining !== null && gameLogSecondsRemaining <= 0;
+  const canSubmitHint = canSubmitHintForState;
+  const canSelectCard = canSelectCardForState;
+  const canPassTurn = canPassTurnForViewer(state.game, viewerPlayer);
+  const canTakeTurn = canTakeTurnForViewer(
+    state.game,
+    viewerPlayer,
+    timerExpired,
+  );
   const { submitHint, selectCard, confirmSelection, passTurn, takeTurn } =
     useGameActions({
       socket,
@@ -1185,7 +1179,6 @@ export function GamePage({
       canSelectCard,
       canPassTurn,
       canTakeTurn,
-      secondsRemaining: activeSecondsRemaining,
       hintSubmitting,
       setHintSubmitting: (value) => dispatch(setGameHintSubmitting(value)),
       setHintMessage: (message) => dispatch(setGameHintMessage(message)),
@@ -1432,14 +1425,51 @@ export function GamePage({
       return;
     }
 
-    socket.emit("room:assignPlayer", {
-      roomCode: state.room.roomCode,
-      actorTelegramId: user.telegramId,
-      targetTelegramId,
-      team,
-      role,
-      ...createRoomMutationMetadata(state.room, state.game),
-    });
+    const optimisticRoom: Room = {
+      ...state.room,
+      stateVersion: (state.room.stateVersion ?? 0) + 1,
+      players: state.room.players.map((player) =>
+        player.telegramId === targetTelegramId
+          ? { ...player, team, role }
+          : player,
+      ),
+    };
+    dispatch(setRoomData(optimisticRoom));
+    setState((current) => ({
+      ...current,
+      room: optimisticRoom,
+      game:
+        targetTelegramId === user.telegramId && current.game
+          ? {
+              ...current.game,
+              role,
+              board:
+                role === "operative"
+                  ? current.game.board.map((card) =>
+                      card.revealed ? card : { ...card, color: null },
+                    )
+                  : current.game.board,
+            }
+          : current.game,
+    }));
+
+    socket.emit(
+      "room:assignPlayer",
+      {
+        roomCode: state.room.roomCode,
+        actorTelegramId: user.telegramId,
+        targetTelegramId,
+        team,
+        role,
+        ...createRoomMutationMetadata(state.room, state.game),
+      },
+      (response?: { error?: string }) => {
+        if (response?.error) {
+          void refreshGameState();
+          toast.error(response.error);
+        }
+      },
+    );
     closePopup();
   }
 
@@ -1508,7 +1538,7 @@ export function GamePage({
   const showReconnectNotice =
     isReconnecting || appState.socket.connectionState === "resumed";
   const dockStatus = timerExpired
-    ? "Time is up — syncing turn"
+    ? "Overtime — play continues"
     : isActiveSpymaster
       ? hintSubmitting
         ? "Sending clue…"
@@ -1849,6 +1879,18 @@ export function GamePage({
                   </div>
                 ) : null}
               </section>
+            ) : canTakeTurn ? (
+              <TurnActionBar
+                hintWord={null}
+                hintNumber={null}
+                canPass={false}
+                canTake
+                onPass={() => undefined}
+                onTake={() => {
+                  playActionSound("take", state.game.theme);
+                  takeTurn();
+                }}
+              />
             ) : canSubmitHint ? (
               <HintComposer
                 word={hintDraft.word}
@@ -1862,8 +1904,13 @@ export function GamePage({
                   playActionSound("hint", state.game.theme);
                   submitHint(hintDraft.word, hintDraft.number);
                 }}
+                canPass={canPassTurn}
+                onPass={() => {
+                  playActionSound("pass", state.game.theme);
+                  passTurn();
+                }}
               />
-            ) : isViewerOperative && hasActiveHint ? (
+            ) : canPassTurn ? (
               <TurnActionBar
                 hintWord={state.game.currentHintWord}
                 hintNumber={state.game.currentHintNumber}

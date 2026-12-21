@@ -3,9 +3,25 @@ import type { GameView } from "@/../shared/src/types/game";
 import type {
   GameHintPayload,
   GamePassPayload,
+  GameTakePayload,
   GameSelectPayload,
+  GameStateSnapshot,
 } from "@/../shared/src/types/socket";
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
+
+interface PendingSelection {
+  gameId: string;
+  cardId: string;
+  expectedVersion: number;
+  turnId: string;
+  actionId: string;
+}
+
+interface GameActionError {
+  code?: string;
+  message?: string;
+  snapshot?: unknown;
+}
 
 interface UseGameActionsInput {
   socket: Socket | null;
@@ -16,7 +32,6 @@ interface UseGameActionsInput {
   canSelectCard: boolean;
   canPassTurn: boolean;
   canTakeTurn: boolean;
-  secondsRemaining: number | null;
   hintSubmitting: boolean;
   setHintSubmitting: (value: boolean) => void;
   setHintMessage: (message: string | null) => void;
@@ -34,7 +49,6 @@ export function useGameActions({
   canSelectCard,
   canPassTurn,
   canTakeTurn,
-  secondsRemaining,
   hintSubmitting,
   setHintSubmitting,
   setHintMessage,
@@ -43,9 +57,24 @@ export function useGameActions({
   onGameUpdated,
 }: UseGameActionsInput) {
   const pendingRef = useRef(new Set<string>());
+  const gameRef = useRef(game);
+  const pendingSelectionRef = useRef<PendingSelection | null>(null);
+  gameRef.current = game;
+
+  useEffect(() => {
+    const pending = pendingSelectionRef.current;
+    if (
+      pending &&
+      game &&
+      (game.gameId ?? game.id ?? game.roomId) === pending.gameId &&
+      game.stateVersion > pending.expectedVersion
+    ) {
+      pendingSelectionRef.current = null;
+    }
+  }, [game]);
 
   function beginAction(actionId: string): (() => void) | null {
-    if (pendingRef.current.size > 0) return null;
+    if (pendingRef.current.has(actionId)) return null;
     pendingRef.current.add(actionId);
     const timeout = window.setTimeout(() => {
       pendingRef.current.delete(actionId);
@@ -56,12 +85,29 @@ export function useGameActions({
     };
   }
 
-  function mutationMetadata() {
+  function mutationMetadata(expectedVersion?: number) {
+    const currentGame = gameRef.current;
     return {
-      expectedVersion: game?.stateVersion ?? 0,
+      expectedVersion: expectedVersion ?? currentGame?.stateVersion ?? 0,
       actionId: crypto.randomUUID(),
-      turnId: game?.turnId ?? "",
+      turnId: currentGame?.turnId ?? "",
     };
+  }
+
+  function expectedVersionAfterPendingSelection(
+    currentGame: NonNullable<typeof game>,
+  ): number {
+    const pending = pendingSelectionRef.current;
+    const currentGameId =
+      currentGame.gameId ?? currentGame.id ?? currentGame.roomId;
+    if (
+      pending?.gameId === currentGameId &&
+      pending.turnId === currentGame.turnId &&
+      currentGame.stateVersion <= pending.expectedVersion
+    ) {
+      return pending.expectedVersion + 1;
+    }
+    return currentGame.stateVersion;
   }
 
   function emitError(): void {
@@ -69,7 +115,8 @@ export function useGameActions({
   }
 
   function submitHint(word: string, numberText: string): void {
-    if (!game || telegramId === undefined || hintSubmitting) return;
+    const currentGame = gameRef.current;
+    if (!currentGame || telegramId === undefined || hintSubmitting) return;
 
     const number = Number(numberText);
     if (!canSubmitHint || !Number.isInteger(number) || number <= 0) {
@@ -87,7 +134,7 @@ export function useGameActions({
     setHintSubmitting(true);
     setHintMessage(null);
     const payload: GameHintPayload = {
-      gameId: game.id ?? game.roomId,
+      gameId: currentGame.id ?? currentGame.roomId,
       roomCode: roomCode.toUpperCase(),
       telegramId,
       ...metadata,
@@ -108,7 +155,8 @@ export function useGameActions({
   }
 
   function selectCard(cardIndex: number): void {
-    if (!game || telegramId === undefined || !canSelectCard || hintSubmitting) {
+    const currentGame = gameRef.current;
+    if (!currentGame || telegramId === undefined || !canSelectCard) {
       return;
     }
     if (!socket) {
@@ -116,28 +164,41 @@ export function useGameActions({
       return;
     }
 
-    const metadata = mutationMetadata();
+    const expectedVersion = expectedVersionAfterPendingSelection(currentGame);
+    const metadata = mutationMetadata(expectedVersion);
     const payload: GameSelectPayload = {
-      gameId: game.id ?? game.roomId,
+      gameId: currentGame.id ?? currentGame.roomId,
       roomCode: roomCode.toUpperCase(),
       telegramId,
       ...metadata,
       cardId: String(cardIndex),
       confirm: false,
     };
+    const gameId = currentGame.gameId ?? currentGame.id ?? currentGame.roomId;
+    pendingSelectionRef.current = {
+      gameId,
+      cardId: payload.cardId,
+      expectedVersion,
+      turnId: payload.turnId,
+      actionId: payload.actionId,
+    };
     const finish = beginAction(metadata.actionId);
     if (!finish) return;
-    socket.emit("game:select", payload, (error?: { message?: string }) => {
+    socket.emit("game:select", payload, (error?: GameActionError) => {
       finish();
       if (!error?.message) return;
+      if (pendingSelectionRef.current?.actionId === payload.actionId) {
+        pendingSelectionRef.current = null;
+      }
       setHintMessage(error.message);
       void onGameUpdated?.();
     });
   }
 
   function confirmSelection(cardId?: string): void {
-    const selectedCardId = cardId ?? game?.selectedCardId;
-    if (!game || telegramId === undefined || selectedCardId === null) {
+    const currentGame = gameRef.current;
+    const selectedCardId = cardId ?? currentGame?.selectedCardId;
+    if (!currentGame || telegramId === undefined || selectedCardId == null) {
       return;
     }
     if (!socket) {
@@ -145,36 +206,57 @@ export function useGameActions({
       return;
     }
 
-    const metadata = mutationMetadata();
+    const metadata = mutationMetadata(
+      expectedVersionAfterPendingSelection(currentGame),
+    );
     const payload: GameSelectPayload = {
-      gameId: game.id ?? game.roomId,
+      gameId: currentGame.id ?? currentGame.roomId,
       roomCode: roomCode.toUpperCase(),
       telegramId,
       ...metadata,
       cardId: selectedCardId,
       confirm: true,
     };
-    const finish = beginAction(metadata.actionId);
-    if (!finish) return;
-    socket.emit("game:select", payload, (error?: { message?: string }) => {
-      finish();
-      if (error?.message) {
-        setHintMessage(error.message);
-        return;
-      }
-
-      void onGameUpdated?.();
-    });
+    const sendConfirm = (
+      confirmPayload: GameSelectPayload,
+      retried = false,
+    ): void => {
+      const finish = beginAction(confirmPayload.actionId);
+      if (!finish) return;
+      socket.emit("game:select", confirmPayload, (error?: GameActionError) => {
+        finish();
+        if (error?.message) {
+          const retryVersion =
+            error.code === "STALE_STATE" && !retried
+              ? getConfirmRetryVersion(
+                  error.snapshot,
+                  confirmPayload,
+                  telegramId,
+                  selectedCardId,
+                )
+              : null;
+          if (retryVersion) {
+            sendConfirm(
+              {
+                ...confirmPayload,
+                ...retryVersion,
+                actionId: crypto.randomUUID(),
+              },
+              true,
+            );
+            return;
+          }
+          setHintMessage(error.message);
+          if (error.code === "STALE_STATE") void onGameUpdated?.();
+        }
+      });
+    };
+    sendConfirm(payload);
   }
 
   function passTurn(): void {
-    if (
-      !game ||
-      telegramId === undefined ||
-      !canPassTurn ||
-      hintSubmitting ||
-      secondsRemaining === 0
-    ) {
+    const currentGame = gameRef.current;
+    if (!currentGame || telegramId === undefined || !canPassTurn) {
       return;
     }
     if (!socket) {
@@ -184,11 +266,10 @@ export function useGameActions({
 
     const metadata = mutationMetadata();
     const payload: GamePassPayload = {
-      gameId: game.id ?? game.roomId,
+      gameId: currentGame.id ?? currentGame.roomId,
       roomCode: roomCode.toUpperCase(),
       telegramId,
       ...metadata,
-      timeout: secondsRemaining !== null && secondsRemaining <= 0,
     };
     const finish = beginAction(payload.actionId);
     if (!finish) return;
@@ -199,12 +280,8 @@ export function useGameActions({
   }
 
   function takeTurn(): void {
-    if (
-      !game ||
-      telegramId === undefined ||
-      !canTakeTurn ||
-      secondsRemaining === 0
-    ) {
+    const currentGame = gameRef.current;
+    if (!currentGame || telegramId === undefined || !canTakeTurn) {
       return;
     }
     if (!socket) {
@@ -213,16 +290,15 @@ export function useGameActions({
     }
 
     const metadata = mutationMetadata();
-    const payload: GamePassPayload = {
-      gameId: game.id ?? game.roomId,
+    const payload: GameTakePayload = {
+      gameId: currentGame.id ?? currentGame.roomId,
       roomCode: roomCode.toUpperCase(),
       telegramId,
       ...metadata,
-      timeout: true,
     };
     const finish = beginAction(payload.actionId);
     if (!finish) return;
-    socket.emit("game:pass", payload, (error?: { message?: string }) => {
+    socket.emit("game:take", payload, (error?: { message?: string }) => {
       finish();
       if (error?.message) setHintMessage(error.message);
     });
@@ -234,5 +310,37 @@ export function useGameActions({
     confirmSelection,
     passTurn,
     takeTurn,
+  };
+}
+
+function getConfirmRetryVersion(
+  value: unknown,
+  payload: GameSelectPayload,
+  telegramId: number,
+  cardId: string,
+): Pick<GameSelectPayload, "expectedVersion" | "turnId"> | null {
+  if (!value || typeof value !== "object") return null;
+  const snapshot = value as GameStateSnapshot;
+  const game = snapshot.game;
+  const room = snapshot.room;
+  if (!game || !room || !Array.isArray(room.players)) return null;
+
+  const snapshotGameId = game.gameId ?? game.id ?? game.roomId;
+  const playerId = room.players.find(
+    (player) => player.telegramId === telegramId,
+  )?.userId;
+  if (
+    snapshotGameId !== payload.gameId ||
+    game.turnId !== payload.turnId ||
+    game.selectedCardId !== cardId ||
+    game.selectedByPlayerId !== playerId ||
+    typeof game.turnId !== "string"
+  ) {
+    return null;
+  }
+
+  return {
+    expectedVersion: game.stateVersion,
+    turnId: game.turnId,
   };
 }

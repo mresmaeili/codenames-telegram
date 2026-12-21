@@ -1,8 +1,9 @@
-import type { Game } from "../../../shared/src/types/game.js";
+import type { Game, GamePhase } from "../../../shared/src/types/game.js";
 import type { Room } from "../../../shared/src/types/room.js";
 
 interface TurnServiceContext {
   game: Pick<Game, "status" | "currentTurn"> & {
+    phase?: GamePhase;
     remainingGuesses: number;
     currentHintWord: string | null;
     currentHintNumber: number | null;
@@ -14,8 +15,11 @@ interface TurnServiceContext {
   };
   room: Pick<Room, "players">;
   senderTelegramId: number;
-  allowTimeout?: boolean;
   revealedCardColor?: string | null;
+}
+
+interface TurnTakeContext extends TurnServiceContext {
+  timerExpired: boolean;
 }
 
 export interface TurnValidationResult {
@@ -46,49 +50,108 @@ export function validateTurnPass(
     return { ok: false, error: "Sender is not part of the room." };
   }
 
-  if (context.allowTimeout) {
-    const opposingTeam = getOpposingTeam(context.game.currentTurn);
-    const isActiveOperative =
-      sender.team === context.game.currentTurn && sender.role === "operative";
-    const isOpponent = sender.team === opposingTeam;
-    if (!isActiveOperative && !isOpponent) {
-      return {
-        ok: false,
-        error:
-          "Only an active operative can pass or an opposing team can take the turn.",
-      };
+  if (sender.team !== context.game.currentTurn) {
+    return { ok: false, error: "Sender must belong to the active team." };
+  }
+
+  const phase =
+    context.game.phase ??
+    (context.game.currentHintWord ? "operatives" : "spymaster");
+
+  if (phase === "spymaster" && sender.role === "spymaster") {
+    return { ok: true };
+  }
+
+  if (phase === "operatives" && sender.role === "operative") {
+    if (
+      context.game.currentHintWord === null ||
+      context.game.currentHintNumber === null
+    ) {
+      return { ok: false, error: "An active hint is required before passing." };
     }
 
     return { ok: true };
   }
 
+  return {
+    ok: false,
+    error:
+      phase === "spymaster"
+        ? "Sender must be the active spymaster."
+        : "Sender must be an active operative.",
+  };
+}
+
+function validateActiveOperative(
+  context: TurnServiceContext,
+): TurnValidationResult {
+  if (context.game.status !== "active") {
+    return { ok: false, error: "Game is not active." };
+  }
+
+  const sender = context.room.players.find(
+    (player) => player.telegramId === context.senderTelegramId,
+  );
+  if (!sender) {
+    return { ok: false, error: "Sender is not part of the room." };
+  }
+  if (sender.team !== context.game.currentTurn) {
+    return { ok: false, error: "Sender must belong to the active team." };
+  }
+  if (sender.role !== "operative") {
+    return { ok: false, error: "Sender must be an operative." };
+  }
+
+  const phase =
+    context.game.phase ??
+    (context.game.currentHintWord ? "operatives" : "spymaster");
+  if (phase !== "operatives") {
+    return { ok: false, error: "Game is not in the operative phase." };
+  }
   if (
     context.game.currentHintWord === null ||
     context.game.currentHintNumber === null
   ) {
-    return { ok: false, error: "An active hint is required before passing." };
-  }
-
-  if (sender.team !== context.game.currentTurn) {
-    return { ok: false, error: "Sender must belong to the active team." };
-  }
-
-  if (sender.role !== "operative") {
-    return { ok: false, error: "Sender must be an operative." };
+    return { ok: false, error: "An active hint is required." };
   }
 
   return { ok: true };
 }
 
-export function applyTurnPass(
-  context: TurnServiceContext,
-): TurnSubmissionResult {
-  const validation = validateTurnPass(context);
-
-  if (!validation.ok) {
-    throw new Error(validation.error ?? "Unable to pass turn.");
+export function validateTurnTake(
+  context: TurnTakeContext,
+): TurnValidationResult {
+  if (context.game.status !== "active") {
+    return { ok: false, error: "Game is not active." };
   }
 
+  const sender = context.room.players.find(
+    (player) => player.telegramId === context.senderTelegramId,
+  );
+  if (!sender) {
+    return { ok: false, error: "Sender is not part of the room." };
+  }
+
+  if (
+    sender.team !== getOpposingTeam(context.game.currentTurn) ||
+    sender.role !== "spymaster"
+  ) {
+    return {
+      ok: false,
+      error: "Only the opposing spymaster can take the turn.",
+    };
+  }
+
+  if (!context.timerExpired) {
+    return { ok: false, error: "The turn timer has not expired." };
+  }
+
+  return { ok: true };
+}
+
+function switchTurn(
+  context: TurnServiceContext,
+): TurnSubmissionResult {
   return {
     game: {
       ...context.game,
@@ -104,10 +167,33 @@ export function applyTurnPass(
   };
 }
 
-export function applyTurnOutcome(
+export function applyTurnPass(
   context: TurnServiceContext,
 ): TurnSubmissionResult {
   const validation = validateTurnPass(context);
+
+  if (!validation.ok) {
+    throw new Error(validation.error ?? "Unable to pass turn.");
+  }
+
+  return switchTurn(context);
+}
+
+export function applyTurnTake(
+  context: TurnTakeContext,
+): TurnSubmissionResult {
+  const validation = validateTurnTake(context);
+  if (!validation.ok) {
+    throw new Error(validation.error ?? "Unable to take turn.");
+  }
+
+  return switchTurn(context);
+}
+
+export function applyTurnOutcome(
+  context: TurnServiceContext,
+): TurnSubmissionResult {
+  const validation = validateActiveOperative(context);
 
   if (!validation.ok) {
     throw new Error(validation.error ?? "Unable to resolve turn outcome.");

@@ -98,6 +98,26 @@ export function useLobby({ roomCode }: LobbyHookOptions) {
     [dispatch, roomCode],
   );
 
+  const applyOptimisticRoom = useCallback(
+    (telegramId: number, team: "blue" | "red" | null, role: "operative" | "spymaster") => {
+      setLobbyState((current) => {
+        if (!current.room) return current;
+        const nextRoom: Room = {
+          ...current.room,
+          stateVersion: (current.room.stateVersion ?? 0) + 1,
+          players: current.room.players.map((player) =>
+            player.telegramId === telegramId
+              ? { ...player, team, role }
+              : player,
+          ),
+        };
+        dispatch(setRoomData(nextRoom));
+        return { ...current, room: nextRoom };
+      });
+    },
+    [dispatch],
+  );
+
   // Main effect: fetch room and listen for updates
   useEffect(() => {
     if (!roomCode) {
@@ -201,5 +221,6 @@ export function useLobby({ roomCode }: LobbyHookOptions) {
     loading: lobbyState.loading,
     error: lobbyState.error,
     refreshLobby,
+    applyOptimisticRoom,
   };
 }

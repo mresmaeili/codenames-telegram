@@ -223,6 +223,7 @@ export async function passTurn(
     game: {
       status: game.status,
       currentTurn: game.currentTurn,
+      phase: game.phase,
       remainingGuesses: game.remainingGuesses,
       currentHintWord: game.currentHintWord ?? null,
       currentHintNumber: game.currentHintNumber ?? null,
@@ -249,23 +250,27 @@ export async function passTurn(
       selectedByPlayerId: result.game.selectedByPlayerId,
       selectedAt: result.game.selectedAt,
       pendingSelections: [],
-      rounds: (game.rounds ?? []).map((round, index, rounds) =>
-        index === rounds.length - 1
-          ? {
-              ...round,
-              passes: [
-                ...(round.passes ?? []),
-                {
-                  playerId:
-                    room.players.find(
-                      (player) => player.telegramId === command.telegramId,
-                    )?.userId ?? null,
-                  passedAt: new Date(),
-                },
-              ],
-            }
-          : round,
-      ),
+      rounds:
+        game.phase === "operatives"
+          ? (game.rounds ?? []).map((round, index, rounds) =>
+              index === rounds.length - 1 && round.team === game.currentTurn
+                ? {
+                    ...round,
+                    passes: [
+                      ...(round.passes ?? []),
+                      {
+                        playerId:
+                          room.players.find(
+                            (player) =>
+                              player.telegramId === command.telegramId,
+                          )?.userId ?? null,
+                        passedAt: new Date(),
+                      },
+                    ],
+                  }
+                : round,
+            )
+          : (game.rounds ?? []),
       phase: "spymaster",
       phaseStartedAt,
       turnStartedAt: phaseStartedAt,

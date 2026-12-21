@@ -7,6 +7,8 @@ interface HintComposerProps {
   onWordChange: (word: string) => void;
   onNumberChange: (number: string) => void;
   onSubmit: () => void;
+  canPass?: boolean;
+  onPass?: () => void;
 }
 
 export function HintComposer({
@@ -16,6 +18,8 @@ export function HintComposer({
   onWordChange,
   onNumberChange,
   onSubmit,
+  canPass = false,
+  onPass,
 }: HintComposerProps) {
   const quickNumbers = Array.from({ length: 10 }, (_, index) => index);
   const selectedNumber = number || "0";
@@ -87,6 +91,18 @@ export function HintComposer({
             </span>
           </button>
         </div>
+
+        {canPass && onPass ? (
+          <button
+            type="button"
+            onClick={onPass}
+            aria-label="Pass turn"
+            title="Pass turn"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border-2 border-[#b8ff8e] bg-[#51df20] px-0.5 text-[9px] font-black uppercase leading-none text-white shadow-[0_2px_5px_rgba(0,0,0,0.35)]"
+          >
+            Pass
+          </button>
+        ) : null}
 
         <button
           type="submit"

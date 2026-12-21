@@ -6,12 +6,15 @@ import {
   getRemainingSeconds,
 } from "../../../shared/src/utils/game-timer.js";
 
-test("clamps countdown at zero and uses the server-clock timestamp", () => {
+test("counts down into negative overtime using the server-clock timestamp", () => {
   const turnEndsAt = new Date(20_000);
 
   assert.equal(getRemainingSeconds(turnEndsAt, 18_001), 2);
   assert.equal(getRemainingSeconds(turnEndsAt, 20_000), 0);
-  assert.equal(getRemainingSeconds(turnEndsAt, 25_000), 0);
+  assert.equal(getRemainingSeconds(turnEndsAt, 20_001), -1);
+  assert.equal(getRemainingSeconds(turnEndsAt, 21_000), -1);
+  assert.equal(getRemainingSeconds(turnEndsAt, 21_001), -2);
+  assert.equal(getRemainingSeconds(turnEndsAt, 95_000), -75);
   assert.equal(getRemainingSeconds(null, 25_000), null);
 });
 

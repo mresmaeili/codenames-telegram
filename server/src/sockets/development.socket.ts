@@ -5,7 +5,6 @@ import { GameModel } from "../models/game.model.js";
 import { RoomModel } from "../models/room.model.js";
 import { gameRepository } from "../repositories/game.repository.js";
 import { roomRepository } from "../repositories/room.repository.js";
-import { clearGameTimer } from "./room.socket.js";
 import {
   joinRoom,
   updateRoomPlayerAssignment,
@@ -177,7 +176,6 @@ export function registerDevelopmentSocketHandlers(
 
       const game = await gameRepository.findByRoomId(room._id.toString());
       if (game) {
-        clearGameTimer(normalizedRoomCode);
         await GameModel.deleteOne({ _id: game._id }).exec();
       }
 

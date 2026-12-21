@@ -13,9 +13,27 @@ export class StaleStateError extends Error {
   }
 }
 
+export class TurnNotExpiredError extends Error {
+  constructor() {
+    super("The turn timer has not expired.");
+    this.name = "TurnNotExpiredError";
+  }
+}
+
+export class NotOpposingSpymasterError extends Error {
+  constructor() {
+    super("Only the opposing spymaster can take the turn.");
+    this.name = "NotOpposingSpymasterError";
+  }
+}
+
 export function getMutationErrorCode(error: unknown): MutationErrorCode {
   if (error instanceof DuplicateActionError) return "DUPLICATE_ACTION";
   if (error instanceof StaleStateError) return "STALE_STATE";
+  if (error instanceof TurnNotExpiredError) return "TURN_NOT_EXPIRED";
+  if (error instanceof NotOpposingSpymasterError) {
+    return "NOT_OPPOSING_SPYMASTER";
+  }
 
   const message = error instanceof Error ? error.message.toLowerCase() : "";
   if (

@@ -12,10 +12,7 @@ import { UserModel } from "../models/user.model.js";
 import { WordPoolModel } from "../models/word.model.js";
 import { gameRepository } from "../repositories/game.repository.js";
 import { roomRepository } from "../repositories/room.repository.js";
-import {
-  clearGameTimer,
-  registerRoomSocketHandlers,
-} from "../sockets/room.socket.js";
+import { registerRoomSocketHandlers } from "../sockets/room.socket.js";
 import { createRoomDocument } from "../test-utils/test-helpers.js";
 import type { GameStateSnapshot } from "../../../shared/src/types/socket.js";
 import type { Room } from "../../../shared/src/types/room.js";
@@ -305,12 +302,12 @@ test(
       const otherTeam = startingTeam === "red" ? "blue" : "red";
       const otherSpymasterId = otherTeam === "red" ? 1 : 3;
       const otherOperativeId = otherTeam === "red" ? 2 : 4;
-      const roleChangeVersion = game.stateVersion;
+      const roleChangeVersion = snapshots[0]!.room.stateVersion;
       const switchedToOperative = clients.map(({ socket }) =>
         waitForEvent<GameStateSnapshot>(
           socket,
           "game:state",
-          (snapshot) => snapshot.game.stateVersion > roleChangeVersion,
+          (snapshot) => snapshot.room.stateVersion > roleChangeVersion,
         ),
       );
       clients[0]!.socket.emit("room:assignPlayer", {
@@ -332,12 +329,12 @@ test(
         ),
       );
 
-      const unmaskVersion = snapshots[0]!.game.stateVersion;
+      const unmaskVersion = snapshots[0]!.room.stateVersion;
       const switchedToSpymaster = clients.map(({ socket }) =>
         waitForEvent<GameStateSnapshot>(
           socket,
           "game:state",
-          (snapshot) => snapshot.game.stateVersion > unmaskVersion,
+          (snapshot) => snapshot.room.stateVersion > unmaskVersion,
         ),
       );
       clients[0]!.socket.emit("room:assignPlayer", {
@@ -543,7 +540,6 @@ test(
       assert.equal(activeGame, null);
       assert.equal(room.status, "waiting");
     } finally {
-      clearGameTimer(room.roomCode);
       for (const { socket } of clients) socket.disconnect();
       await new Promise<void>((resolve) => io.close(() => resolve()));
       roomRepository.findByCode = originalRoomFindByCode;

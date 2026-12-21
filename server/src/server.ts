@@ -23,7 +23,7 @@ async function startServer() {
     socketServer = createSocketServer(server, {
       corsOrigin: env.CORS_ORIGIN,
     });
-    stopGameTimer = startGameTimer(socketServer.io);
+    stopGameTimer = startGameTimer();
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unknown error";
     console.error(`Failed to start server: ${message}`);

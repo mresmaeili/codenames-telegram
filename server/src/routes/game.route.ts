@@ -16,6 +16,7 @@ import {
 import { applyCardSelection } from "../services/selection.service.js";
 import { applyCardReveal } from "../services/reveal.service.js";
 import { applyTurnOutcome, applyTurnPass } from "../services/turn.service.js";
+import { serializeRoomMutation } from "../utils/room-mutation-queue.js";
 import {
   applyGameCompletion,
   validateGameplayAction,
@@ -298,10 +299,25 @@ gameRouter.post("/:gameId/pass", async (request, response) => {
       return;
     }
 
-    const result = await passTurn({
-      gameId: request.params.gameId,
-      telegramId: senderTelegramId,
-    });
+    const game = await gameRepository.findById(request.params.gameId);
+    if (!game) {
+      response.status(404).json({ message: "Game not found." });
+      return;
+    }
+
+    const room = await RoomModel.findById(game.roomId).exec();
+    if (!room) {
+      response.status(404).json({ message: "Room not found." });
+      return;
+    }
+
+    const result = await serializeRoomMutation(room.roomCode, undefined, () =>
+      passTurn({
+        gameId: request.params.gameId,
+        roomCode: room.roomCode,
+        telegramId: senderTelegramId,
+      }),
+    );
 
     response.status(200).json(result.game);
   } catch (error) {

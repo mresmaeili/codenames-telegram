@@ -479,6 +479,8 @@ function GamePreview({
               onWordChange={setHintWord}
               onNumberChange={setHintNumber}
               onSubmit={() => setStage(4)}
+              canPass={isActiveCluegiver}
+              onPass={() => setStage(6)}
             />
           ) : (stage === 4 || stage === 5) && displayRole === "operative" ? (
             <TurnActionBar

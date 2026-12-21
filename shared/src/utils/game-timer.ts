@@ -63,5 +63,8 @@ export function getRemainingSeconds(
   if (!turnEndsAt || !Number.isFinite(serverNowMs)) return null;
   const endTimeMs = new Date(turnEndsAt).getTime();
   if (!Number.isFinite(endTimeMs)) return null;
-  return Math.max(0, Math.ceil((endTimeMs - serverNowMs) / 1000));
+  const differenceMs = endTimeMs - serverNowMs;
+  return differenceMs >= 0
+    ? Math.ceil(differenceMs / 1000)
+    : -Math.ceil(-differenceMs / 1000);
 }

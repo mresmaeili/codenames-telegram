@@ -35,3 +35,20 @@ test("ignores stale snapshots but accepts a new game after reconnect", () => {
     true,
   );
 });
+
+test("uses room version to reject stale role projections at the same game version", () => {
+  assert.equal(
+    shouldApplyGameState(
+      { gameId: "game-1", stateVersion: 5, roomStateVersion: 8 },
+      { gameId: "game-1", stateVersion: 5, roomStateVersion: 7 },
+    ),
+    false,
+  );
+  assert.equal(
+    shouldApplyGameState(
+      { gameId: "game-1", stateVersion: 5, roomStateVersion: 7 },
+      { gameId: "game-1", stateVersion: 5, roomStateVersion: 8 },
+    ),
+    true,
+  );
+});

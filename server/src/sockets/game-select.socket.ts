@@ -6,7 +6,6 @@ import { revealCard, selectCard } from "../services/game-command.service.js";
 import {
   gameBelongsToRoom,
   getActorTelegramId,
-  hasTurnTimerExpired,
 } from "./room.socket.helpers.js";
 import {
   getCurrentMaskedSnapshot,
@@ -72,10 +71,6 @@ export function registerGameSelectSocketHandler(
         if (!gameBelongsToRoom(game, room)) {
           throw new Error("Game does not belong to this room.");
         }
-        if (hasTurnTimerExpired(game, room)) {
-          throw new Error("The turn timer has expired.");
-        }
-
         const actorTelegramId = getActorTelegramId(socket, payload.telegramId);
         if (payload.confirm === true) {
           const result = await revealCard({

@@ -17,6 +17,7 @@ import { UserModel } from "../models/user.model.js";
 import mongoose from "mongoose";
 import type { RoomDocument } from "../models/room.model.js";
 import { roomRepository } from "../repositories/room.repository.js";
+import { gameRepository } from "../repositories/game.repository.js";
 import { createGame } from "./game.service.js";
 import { env } from "../config/env.js";
 
@@ -363,6 +364,24 @@ async function assertRoomCreator(
   }
 }
 
+async function assertRoomAcceptsPlayerAssignments(
+  room: RoomDocument,
+): Promise<void> {
+  if (room.status === "waiting") return;
+  if (room.status !== "playing") {
+    throw new Error("Room is not accepting assignments.");
+  }
+
+  const game = await gameRepository.findByRoomId(room._id.toString());
+  if (
+    !game ||
+    game.status !== "active" ||
+    (game.phase !== "spymaster" && game.phase !== "operatives")
+  ) {
+    throw new Error("Room is not accepting assignments.");
+  }
+}
+
 function collectReadinessErrors(room: RoomDocument): string[] {
   const errors: string[] = [];
 
@@ -588,9 +607,7 @@ export async function updateRoomPlayerAssignment(
     throw new Error("Room not found.");
   }
 
-  if (room.status !== "waiting") {
-    throw new Error("Room is not accepting players.");
-  }
+  await assertRoomAcceptsPlayerAssignments(room);
 
   const currentPlayer = room.players.find(
     (player) => player.telegramId === input.telegramId,
@@ -763,9 +780,7 @@ export async function assignRoomPlayer(
 
   await assertRoomOwner(room, input.actorTelegramId);
 
-  if (room.status !== "waiting" && room.status !== "playing") {
-    throw new Error("Room is not accepting assignments.");
-  }
+  await assertRoomAcceptsPlayerAssignments(room);
 
   const assignmentValues = validateAssignmentValues(input.team, input.role);
   const targetPlayer = room.players.find(

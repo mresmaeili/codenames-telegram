@@ -35,7 +35,7 @@ export function TurnActionBar({
               {canTake ? "↑" : "✓"}
             </span>
             <span className="hidden sm:inline">
-              {canTake ? "Take turn" : "✓"}
+              {canTake ? "Take turn" : "Pass turn"}
             </span>
           </button>
         ) : null}
@@ -49,7 +49,7 @@ export function TurnActionBar({
         <button
           type="button"
           onClick={canTake ? onTake : onPass}
-          className="rounded-full bg-[#51df20] px-4 py-3 text-sm font-black uppercase text-white shadow-[0_2px_5px_rgba(0,0,0,0.35)]"
+          className="flex h-10 min-w-10 items-center justify-center rounded-full bg-[#51df20] px-4 text-sm font-black uppercase text-white shadow-[0_2px_5px_rgba(0,0,0,0.35)]"
           aria-label={canTake ? "Take turn" : "Pass turn"}
         >
           {canTake ? "Take turn" : "✓"}
