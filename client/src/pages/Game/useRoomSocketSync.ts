@@ -4,6 +4,7 @@ import type { Room } from "@/../shared/src/types/room";
 
 interface UseRoomSocketSyncOptions {
   socket: Socket | null;
+  roomCode: string;
   onRoomUpdated: (room: Room) => void;
   onRoomReset: () => void;
   onPresence?: (payload: {
@@ -14,6 +15,7 @@ interface UseRoomSocketSyncOptions {
 
 export function useRoomSocketSync({
   socket,
+  roomCode,
   onRoomUpdated,
   onRoomReset,
   onPresence,
@@ -30,7 +32,13 @@ export function useRoomSocketSync({
     const handleRoomUpdated = (room: Room) => {
       callbacks.current.onRoomUpdated(room);
     };
-    const handleRoomReset = () => {
+    const handleRoomReset = (payload: { roomCode?: unknown }) => {
+      if (
+        typeof payload?.roomCode !== "string" ||
+        payload.roomCode.toUpperCase() !== roomCode.toUpperCase()
+      ) {
+        return;
+      }
       callbacks.current.onRoomReset();
     };
     const handlePresence = (payload: {
@@ -46,5 +54,5 @@ export function useRoomSocketSync({
       socket.off("room:reset", handleRoomReset);
       socket.off("room:presence", handlePresence);
     };
-  }, [socket]);
+  }, [roomCode, socket]);
 }

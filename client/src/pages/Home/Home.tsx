@@ -235,6 +235,10 @@ export function HomePage() {
     }
 
     function handleRoomUpdated(room: RoomResponse) {
+      if (room.roomCode.toUpperCase() !== roomCode?.toUpperCase()) {
+        return;
+      }
+
       if (room.status === "playing") {
         setActiveView("game");
       }

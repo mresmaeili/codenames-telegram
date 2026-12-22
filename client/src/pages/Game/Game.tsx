@@ -793,11 +793,9 @@ export function GamePage({
 
   useRoomSocketSync({
     socket,
+    roomCode,
     onRoomUpdated: (room) => {
-      if (room.status === "waiting") {
-        onReturnToLobby();
-        return;
-      }
+      if (room.roomCode.toUpperCase() !== roomCode.toUpperCase()) return;
       dispatch(setRoomData(room));
       setState((current) => {
         if (
