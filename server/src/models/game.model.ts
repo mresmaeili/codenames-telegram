@@ -5,6 +5,7 @@ import type {
   Game,
   Card,
   CardColor,
+  GameEffect,
   GameStatus,
   Turn,
 } from "../../../shared/src/types/game.js";
@@ -28,6 +29,24 @@ const cardSchema = new Schema<Card>(
       required: true,
       default: false,
     },
+  },
+  { _id: false },
+);
+
+const gameEffectSchema = new Schema<GameEffect>(
+  {
+    seq: { type: Number, required: true },
+    type: {
+      type: String,
+      enum: ["clue_given", "card_revealed", "turn_switched", "game_finished"],
+      required: true,
+    },
+    team: { type: String, enum: ["red", "blue"] },
+    cardColor: {
+      type: String,
+      enum: ["red", "blue", "neutral", "assassin"],
+    },
+    reason: { type: String },
   },
   { _id: false },
 );
@@ -61,6 +80,13 @@ const gameSchema = new Schema<GameDocument>(
       default: 0,
       min: 0,
     },
+    eventSeq: {
+      type: Number,
+      required: true,
+      default: 0,
+      min: 0,
+    },
+    lastEffect: { type: gameEffectSchema, default: undefined },
     status: {
       type: String,
       enum: ["active", "finished"],

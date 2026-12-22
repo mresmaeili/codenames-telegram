@@ -153,6 +153,12 @@ export function registerGameActionSocketHandlers(
           const updatedGame = await gameRepository.update(
             payload.gameId as string,
             {
+              eventSeq: (game.eventSeq ?? 0) + 1,
+              lastEffect: {
+                seq: (game.eventSeq ?? 0) + 1,
+                type: "turn_switched",
+                team: result.game.currentTurn,
+              },
               currentTurn: result.game.currentTurn,
               remainingGuesses: result.game.remainingGuesses,
               currentHintWord: result.game.currentHintWord,

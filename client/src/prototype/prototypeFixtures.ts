@@ -119,6 +119,7 @@ export function createPrototypeGame({
     roomId: "prototype-room",
     theme: "classic" as const,
     stateVersion: gameNumber * 10 + (selectedCardIndex === null ? 1 : 2),
+    eventSeq: 0,
     status: finished ? ("finished" as const) : ("active" as const),
     startingTeam: "red" as const,
     currentTurn,

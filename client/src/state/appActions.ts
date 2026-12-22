@@ -48,8 +48,8 @@ export function setRoomError(error: string | null): AppAction {
   return { type: "ROOM_SET_ERROR", error };
 }
 
-export function setRoomData(room: Room | null): AppAction {
-  return { type: "ROOM_SET_DATA", room };
+export function setRoomData(room: Room | null, force = false): AppAction {
+  return { type: "ROOM_SET_DATA", room, force };
 }
 
 export function setRoomPresence(

@@ -109,6 +109,8 @@ export function buildGameView(input: {
   roomId: string;
   theme?: Game["theme"];
   stateVersion: number;
+  eventSeq?: number;
+  lastEffect?: Game["lastEffect"];
   status: GameStatus;
   board: Card[];
   startingTeam: Turn;
@@ -142,6 +144,8 @@ export function buildGameView(input: {
     roomId: input.roomId,
     theme: input.theme ?? "classic",
     stateVersion: input.stateVersion,
+    eventSeq: input.eventSeq ?? 0,
+    lastEffect: input.lastEffect,
     status: input.status,
     startingTeam: input.startingTeam,
     currentTurn: input.currentTurn,
@@ -214,6 +218,8 @@ export function projectGameSnapshot(
     roomId: game.roomId,
     theme: game.theme ?? room.settings.theme ?? "classic",
     stateVersion: game.stateVersion ?? 0,
+    eventSeq: game.eventSeq ?? 0,
+    lastEffect: game.lastEffect,
     status: game.status,
     board: game.board,
     startingTeam: game.startingTeam,
@@ -252,6 +258,8 @@ export function projectGameSnapshot(
   return {
     room,
     game: gameView,
+    eventSeq: game.eventSeq ?? 0,
+    lastEffect: game.lastEffect,
     serverTime: new Date().toISOString(),
   };
 }
@@ -286,6 +294,8 @@ export async function getGameByRoomCode(
     roomId: game.roomId,
     theme: game.theme ?? room.settings.theme ?? "classic",
     stateVersion: game.stateVersion ?? 0,
+    eventSeq: game.eventSeq ?? 0,
+    lastEffect: game.lastEffect,
     status: game.status,
     board: game.board,
     startingTeam: game.startingTeam,
@@ -359,6 +369,7 @@ export async function createGame(
   const gamePayload: Partial<Game> = {
     roomId: room._id.toString(),
     stateVersion: input.stateVersion ?? 0,
+    eventSeq: 0,
     status: initialGameState.status as GameStatus,
     board,
     startingTeam,

@@ -43,10 +43,12 @@ import {
   serializeRoomMutation,
 } from "../utils/room-mutation-queue.js";
 import { calculateTurnEndsAt } from "../../../shared/src/utils/game-timer.js";
+import type { GameDocument } from "../models/game.model.js";
 
 export { markSocketPresence } from "./room.socket.helpers.js";
 import type { Room } from "../../../shared/src/types/room.js";
 import type {
+  GameStateSnapshot,
   RoomAssignPlayerPayload,
   RoomAdminPayload,
   RoomCreatePayload,
@@ -102,6 +104,14 @@ function buildGameSnapshotView(
   return projection.game;
 }
 
+export function projectRoomStateForUser(
+  room: Room,
+  game: GameDocument,
+  socketUserId: number,
+): GameStateSnapshot {
+  return projectGameSnapshot(game, room, socketUserId);
+}
+
 async function emitGameState(
   io: SocketIOServer,
   roomCode: string,
@@ -114,7 +124,7 @@ async function emitGameState(
   for (const player of room.players) {
     io.to(playerSocketRoom(roomCode, player.telegramId)).emit(
       "game:state",
-      projectGameSnapshot(game, room, player.telegramId),
+      projectRoomStateForUser(room, game, player.telegramId),
     );
   }
   recordGameBroadcast(performance.now() - startedAt, game.stateVersion ?? 0);
@@ -140,7 +150,7 @@ function emitGameStateToSocket(
     "operative";
   const gameView = buildGameSnapshotView(game, room, telegramId, viewerRole);
   if (!gameView) return;
-  socket.emit("game:state", projectGameSnapshot(game, room, telegramId));
+  socket.emit("game:state", projectRoomStateForUser(room, game, telegramId));
 }
 
 export function startGameTimer(): () => void {
@@ -323,14 +333,14 @@ export function registerRoomSocketHandlers(
           role: payload.role,
         });
 
-        await updatePlayerRoleRooms(
+        const roleRoomUpdate = updatePlayerRoleRooms(
           io,
           room.roomCode,
           actorTelegramId,
           payload.role as "operative" | "spymaster",
         );
         io.to(room.roomCode).emit("room:updated", room);
-        await emitRoomGameState(io, room);
+        await Promise.all([emitRoomGameState(io, room), roleRoomUpdate]);
         callback?.({});
       } catch (error) {
         const message =
@@ -432,14 +442,14 @@ export function registerRoomSocketHandlers(
           role: payload.role,
         });
 
-        await updatePlayerRoleRooms(
+        const roleRoomUpdate = updatePlayerRoleRooms(
           io,
           room.roomCode,
           payload.targetTelegramId,
           payload.role as "operative" | "spymaster",
         );
         io.to(room.roomCode).emit("room:updated", room);
-        await emitRoomGameState(io, room);
+        await Promise.all([emitRoomGameState(io, room), roleRoomUpdate]);
         callback?.({});
       } catch (error) {
         const message =

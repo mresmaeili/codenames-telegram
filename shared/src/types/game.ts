@@ -9,6 +9,14 @@ export type GameCompletionReason =
   | "all-blue-cards-revealed"
   | "assassin-revealed";
 
+export interface GameEffect {
+  seq: number;
+  type: "clue_given" | "card_revealed" | "turn_switched" | "game_finished";
+  team?: Turn;
+  cardColor?: CardColor;
+  reason?: string;
+}
+
 export interface Card {
   word: string;
   color: CardColor | null;
@@ -67,6 +75,8 @@ export interface Game {
   turnId?: string;
   roomId: string;
   stateVersion: number;
+  eventSeq?: number;
+  lastEffect?: GameEffect;
   status: GameStatus;
   board: Card[];
   startingTeam: Turn;
@@ -101,6 +111,8 @@ export interface GameViewBase {
   turnId?: string;
   roomId: string;
   stateVersion: number;
+  eventSeq: number;
+  lastEffect?: GameEffect;
   status: GameStatus;
   board: PublicCard[] | SpymasterCard[];
   startingTeam: Turn;

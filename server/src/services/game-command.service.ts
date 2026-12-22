@@ -104,6 +104,12 @@ export async function submitHint(
   const updatedGame = await gameRepository.update(
     command.gameId,
     {
+      eventSeq: (game.eventSeq ?? 0) + 1,
+      lastEffect: {
+        seq: (game.eventSeq ?? 0) + 1,
+        type: "clue_given",
+        team: hint.team,
+      },
       currentHintWord: result.game.currentHintWord,
       currentHintNumber: result.game.currentHintNumber,
       remainingGuesses: result.game.remainingGuesses,
@@ -473,6 +479,21 @@ export async function revealCard(
   const updatedGame = await gameRepository.update(
     command.gameId,
     {
+      eventSeq: (game.eventSeq ?? 0) + 1,
+      lastEffect: completionResult.completed
+        ? {
+            seq: (game.eventSeq ?? 0) + 1,
+            type: "game_finished",
+            team: completionResult.game.winningTeam ?? undefined,
+            cardColor: selectedCardColor ?? undefined,
+            reason: completionResult.game.completionReason ?? undefined,
+          }
+        : {
+            seq: (game.eventSeq ?? 0) + 1,
+            type: "card_revealed",
+            team: game.currentTurn,
+            cardColor: selectedCardColor ?? undefined,
+          },
       board: revealedBoard,
       ...getRemainingCardCounts(revealedBoard),
       status: resolvedGame.status,

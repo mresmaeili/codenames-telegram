@@ -795,6 +795,12 @@ test("rapid confirmation rebases after selection and active role changes update 
     _id: { toString: () => "fast-game-id" },
     id: "fast-game",
     gameId: "fast-game",
+    eventSeq: 4,
+    lastEffect: {
+      seq: 4,
+      type: "turn_switched",
+      team: "blue",
+    },
     roomId: room._id.toString(),
     turnId: "fast-turn",
     stateVersion: 5,
@@ -887,6 +893,8 @@ test("rapid confirmation rebases after selection and active role changes update 
       confirm: false,
     });
     assert.equal(game.stateVersion, 6);
+    assert.equal(game.eventSeq, 4);
+    assert.equal(game.lastEffect.type, "turn_switched");
 
     await selectHandler({
       gameId: "fast-game",
@@ -900,10 +908,20 @@ test("rapid confirmation rebases after selection and active role changes update 
     });
     assert.equal(game.board[0]?.revealed, true);
     assert.equal(game.stateVersion, 7);
+    assert.equal(game.eventSeq, 5);
+    assert.equal(game.lastEffect?.type, "card_revealed");
+    assert.equal(game.lastEffect?.seq, 5);
     assert.equal(gameWriteCount, 2);
 
     type ProjectedSnapshot = {
-      game: { role: string; board: Array<{ color: string | null }> };
+      eventSeq: number;
+      lastEffect?: { seq: number; type: string };
+      game: {
+        role: string;
+        eventSeq: number;
+        lastEffect?: { seq: number; type: string };
+        board: Array<{ color: string | null }>;
+      };
       room: {
         stateVersion: number;
         players: Array<{ telegramId: number; role: string }>;
@@ -932,6 +950,24 @@ test("rapid confirmation rebases after selection and active role changes update 
       );
     };
 
+    const effectSequenceBeforeRoleChanges = game.eventSeq;
+    const latestSnapshotFor = (telegramId: number, role: string) =>
+      targetedEmitted
+        .filter(
+          (event) =>
+            event.event === "game:state" &&
+            event.target === playerSocketRoom(roomCode, telegramId),
+        )
+        .map((event) => event.payload as ProjectedSnapshot)
+        .filter(
+          (snapshot) =>
+            snapshot.room.players.find(
+              (player) => player.telegramId === 10,
+            )?.role === role &&
+            snapshot.room.stateVersion === room.stateVersion,
+        )
+        .slice(-1)[0];
+
     await assignRole("spymaster");
     const promotedSnapshot = targetedEmitted
       .filter(
@@ -940,13 +976,33 @@ test("rapid confirmation rebases after selection and active role changes update 
           event.target === playerSocketRoom(roomCode, 10),
       )
       .map((event) => event.payload as ProjectedSnapshot)
-      .find(
+      .filter(
         (snapshot) =>
           snapshot.game.role === "spymaster" &&
           snapshot.room.players.find((player) => player.telegramId === 10)
             ?.role === "spymaster",
-      );
+      )
+      .slice(-1)[0];
     assert.equal(promotedSnapshot?.game.board[1]?.color, "red");
+
+    for (const playerTelegramId of [10, 12, 11]) {
+      const snapshot = latestSnapshotFor(
+        playerTelegramId,
+        "spymaster",
+      );
+      assert.ok(snapshot, `missing role update snapshot for ${playerTelegramId}`);
+      assert.equal(
+        snapshot.game.role,
+        playerTelegramId === 12 ? "operative" : "spymaster",
+      );
+      assert.equal(
+        snapshot.eventSeq,
+        effectSequenceBeforeRoleChanges,
+        `snapshot=${snapshot.eventSeq}, game=${snapshot.game.eventSeq}, effect=${snapshot.game.lastEffect?.seq}`,
+      );
+      assert.equal(snapshot.game.eventSeq, effectSequenceBeforeRoleChanges);
+      assert.equal(snapshot.game.lastEffect?.type, "card_revealed");
+    }
 
     const operativeSnapshot = targetedEmitted
       .filter(
@@ -955,12 +1011,13 @@ test("rapid confirmation rebases after selection and active role changes update 
           event.target === playerSocketRoom(roomCode, 12),
       )
       .map((event) => event.payload as ProjectedSnapshot)
-      .find(
+      .filter(
         (snapshot) =>
           snapshot.game.role === "operative" &&
           snapshot.room.players.find((player) => player.telegramId === 12)
             ?.role === "operative",
-      );
+      )
+      .slice(-1)[0];
     assert.equal(operativeSnapshot?.game.board[1]?.color, null);
 
     await assignRole("operative");
@@ -971,14 +1028,17 @@ test("rapid confirmation rebases after selection and active role changes update 
           event.target === playerSocketRoom(roomCode, 10),
       )
       .map((event) => event.payload as ProjectedSnapshot)
-      .find(
+      .filter(
         (snapshot) =>
           snapshot.game.role === "operative" &&
           snapshot.room.players.find((player) => player.telegramId === 10)
             ?.role === "operative" &&
           snapshot.room.stateVersion === room.stateVersion,
-      );
+      )
+      .slice(-1)[0];
     assert.equal(demotedSnapshot?.game.board[1]?.color, null);
+    assert.equal(game.eventSeq, effectSequenceBeforeRoleChanges);
+    assert.equal(game.lastEffect?.type, "card_revealed");
     assert.equal(gameWriteCount, 2);
   } finally {
     roomRepository.findByCode = originalFindByCode;

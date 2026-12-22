@@ -1,8 +1,7 @@
 import type { GameView } from "./game.js";
-import type { Room } from "./room.js";
+import type { ProjectedRoomState } from "./room.js";
 
-export interface GameStateSnapshot {
-  room: Room;
+export interface GameStateSnapshot extends ProjectedRoomState {
   game: GameView;
   serverTime: string;
 }

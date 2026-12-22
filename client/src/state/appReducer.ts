@@ -83,7 +83,7 @@ export type AppAction =
   | { type: "ROOM_SET_CODE"; code: string | null }
   | { type: "ROOM_SET_LOADING"; loading: boolean }
   | { type: "ROOM_SET_ERROR"; error: string | null }
-  | { type: "ROOM_SET_DATA"; room: Room | null }
+  | { type: "ROOM_SET_DATA"; room: Room | null; force?: boolean }
   | { type: "ROOM_SET_PRESENCE"; presence: Record<number, PresenceStatus> }
   | { type: "GAME_SET_LOADING"; loading: boolean }
   | { type: "GAME_SET_ERROR"; error: string | null }
@@ -218,6 +218,15 @@ export function appReducer(state: AppState, action: AppAction): AppState {
       };
 
     case "ROOM_SET_DATA":
+      if (
+        !action.force &&
+        action.room &&
+        state.room.data &&
+        action.room.roomCode === state.room.data.roomCode &&
+        action.room.stateVersion < state.room.data.stateVersion
+      ) {
+        return state;
+      }
       return {
         ...state,
         room: {

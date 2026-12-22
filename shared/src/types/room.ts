@@ -1,4 +1,5 @@
 import type { GameTheme } from "./theme.js";
+import type { GameEffect } from "./game.js";
 
 export type Team = "red" | "blue";
 export type PlayerRole = "operative" | "spymaster";
@@ -44,4 +45,10 @@ export interface Room {
   settings: RoomSettings;
   createdAt: Date;
   updatedAt: Date;
+}
+
+export interface ProjectedRoomState {
+  room: Room;
+  eventSeq: number;
+  lastEffect?: GameEffect;
 }

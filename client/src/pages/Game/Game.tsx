@@ -486,11 +486,16 @@ export function GamePage({
   } = appState.ui.game;
   const socket = useMemo(() => getSocketClient(), []);
 
-  function applyGameSnapshot(room: Room, game: GameView): boolean {
+  function applyGameSnapshot(
+    room: Room,
+    game: GameView,
+    force = false,
+  ): boolean {
     const gameId = game.gameId ?? game.id ?? game.roomId;
     const roomStateVersion = room.stateVersion ?? 0;
     const latest = latestSnapshotRef.current;
     if (
+      !force &&
       latest?.gameId === gameId &&
       (game.stateVersion < latest.stateVersion ||
         (game.stateVersion === latest.stateVersion &&
@@ -520,9 +525,11 @@ export function GamePage({
     stateVersion: number;
     roomStateVersion: number;
   } | null>(null);
-  const lastGameStatusRef = useRef<string | null>(null);
-  const lastHintIdRef = useRef<string | null>(null);
-  const lastWrongGuessIdRef = useRef<string | null>(null);
+  const lastHandledEventSeqRef = useRef<{
+    gameId: string | null;
+    seq: number | null;
+    seedNextSnapshot: boolean;
+  }>({ gameId: null, seq: null, seedNextSnapshot: true });
   const wrongGuessTimeoutRef = useRef<number | null>(null);
   const [cardFeedback, setCardFeedback] = useState<
     "opponent" | "gray" | "assassin" | null
@@ -549,6 +556,108 @@ export function GamePage({
   const viewerPlayer = state.room?.players.find(
     (player) => player.telegramId === user?.telegramId,
   );
+
+  function seedGameplayEvents(game: GameView, reconnecting = false): void {
+    const gameId = game.gameId ?? game.id ?? game.roomId;
+    const cursor = lastHandledEventSeqRef.current;
+    if (cursor.gameId !== gameId) {
+      lastHandledEventSeqRef.current = {
+        gameId,
+        seq: game.eventSeq ?? 0,
+        seedNextSnapshot: false,
+      };
+    } else if (reconnecting) {
+      cursor.seq = game.eventSeq ?? 0;
+      cursor.seedNextSnapshot = false;
+    }
+  }
+
+  function handleGameplayEffect(room: Room, game: GameView): void {
+    const gameId = game.gameId ?? game.id ?? game.roomId;
+    const seq = game.eventSeq ?? 0;
+    const roomViewer = room.players.find(
+      (player) => player.telegramId === user?.telegramId,
+    );
+    const cursor = lastHandledEventSeqRef.current;
+    if (cursor.gameId !== gameId || cursor.seq === null) {
+      seedGameplayEvents(game);
+      return;
+    }
+    if (cursor.seedNextSnapshot) {
+      cursor.seq = seq;
+      cursor.seedNextSnapshot = false;
+      return;
+    }
+    if (seq <= cursor.seq) return;
+    cursor.seq = seq;
+
+    const effect = game.lastEffect;
+    if (!effect || effect.seq !== seq) return;
+
+    if (effect.type === "clue_given") {
+      const hint = game.hintHistory[game.hintHistory.length - 1];
+      if (hint) {
+        setHintOverlay(hint);
+        playActionSound("hint", game.theme);
+      }
+      return;
+    }
+
+    if (effect.type === "card_revealed") {
+      const round = game.rounds?.[game.rounds.length - 1];
+      const guess = round?.guesses[round.guesses.length - 1];
+      if (!round || !guess) return;
+      if (game.theme === "meme" && guess.correct) {
+        playMemeScenarioSound("correct-guess", game.theme, round.team);
+        return;
+      }
+      if (guess.correct) {
+        playActionSound("reveal", game.theme);
+        return;
+      }
+      if (guess.playerId !== roomViewer?.userId) return;
+
+      const cardColor =
+        effect.cardColor ?? game.board[guess.cardIndex]?.color ?? null;
+      const isOpponentCard =
+        (cardColor === "red" || cardColor === "blue") &&
+        cardColor !== round.team;
+      setCardFeedback(
+        cardColor === "assassin"
+          ? "assassin"
+          : isOpponentCard
+            ? "opponent"
+            : "gray",
+      );
+      setWrongCardIndex(guess.cardIndex);
+      if (game.theme !== "meme") playActionSound("lose", game.theme);
+      if (wrongGuessTimeoutRef.current !== null) {
+        window.clearTimeout(wrongGuessTimeoutRef.current);
+      }
+      wrongGuessTimeoutRef.current = window.setTimeout(() => {
+        setCardFeedback(null);
+        setWrongCardIndex(null);
+        wrongGuessTimeoutRef.current = null;
+      }, 2000);
+      return;
+    }
+
+    if (effect.type === "turn_switched") {
+      playActionSound("pass", game.theme);
+      return;
+    }
+
+    if (effect.type === "game_finished") {
+      if (game.theme === "meme" && game.winningTeam) {
+        playMemeScenarioSound("win", game.theme, game.winningTeam);
+      } else {
+        playActionSound(
+          roomViewer?.team === game.winningTeam ? "win" : "lose",
+          game.theme,
+        );
+      }
+    }
+  }
 
   useEffect(() => {
     setInspectFinishedBoard(false);
@@ -579,6 +688,8 @@ export function GamePage({
         setServerClockOffsetMs(serverTimeMs - receivedAt);
       }
       if (!applyGameSnapshot(room, game)) return;
+      handleGameplayEffect(room, game);
+      dispatch(setRoomData(room));
       setSelectedPlayersByCard(() => {
         const next: Record<number, Room["players"]> = {};
         for (const selection of game.pendingSelections ?? []) {
@@ -687,11 +798,20 @@ export function GamePage({
         onReturnToLobby();
         return;
       }
-      setState((current) => ({
-        ...current,
-        room: preserveRoomPresence(room, current.room),
-        error: null,
-      }));
+      dispatch(setRoomData(room));
+      setState((current) => {
+        if (
+          current.room?.roomCode === room.roomCode &&
+          room.stateVersion < current.room.stateVersion
+        ) {
+          return current;
+        }
+        return {
+          ...current,
+          room: preserveRoomPresence(room, current.room),
+          error: null,
+        };
+      });
     },
     onPresence: (payload) => {
       if (!Array.isArray(payload.players)) return;
@@ -718,7 +838,6 @@ export function GamePage({
 
   useEffect(() => {
     setSelectedPlayersByCard({});
-    lastWrongGuessIdRef.current = null;
     setCardFeedback(null);
     setWrongCardIndex(null);
   }, [state.game?.id, state.game?.roomId]);
@@ -729,57 +848,6 @@ export function GamePage({
       setSelectedHintCardIds(new Set());
     }
   }, [state.game?.status]);
-
-  useEffect(() => {
-    if (!state.game) return;
-    const latestRound = state.game.rounds?.[state.game.rounds.length - 1];
-    const latestGuess = latestRound?.guesses[latestRound.guesses.length - 1];
-    if (lastWrongGuessIdRef.current === null) {
-      lastWrongGuessIdRef.current = latestGuess
-        ? `${latestGuess.revealedAt}-${latestGuess.cardIndex}-${latestGuess.playerId}`
-        : "";
-      return;
-    }
-    if (!latestGuess) return;
-
-    const guessId = `${latestGuess.revealedAt}-${latestGuess.cardIndex}-${latestGuess.playerId}`;
-    if (guessId === lastWrongGuessIdRef.current) return;
-    lastWrongGuessIdRef.current = guessId;
-
-    if (latestGuess.correct) {
-      playMemeScenarioSound(
-        "correct-guess",
-        state.game.theme,
-        latestRound.team,
-      );
-      return;
-    }
-
-    const cardColor = state.game.board[latestGuess.cardIndex]?.color;
-    if (latestGuess.playerId !== viewerPlayer?.userId) return;
-    const isOpponentCard =
-      (cardColor === "red" || cardColor === "blue") &&
-      cardColor !== latestRound?.team;
-    setCardFeedback(
-      cardColor === "assassin"
-        ? "assassin"
-        : isOpponentCard
-          ? "opponent"
-          : "gray",
-    );
-    setWrongCardIndex(latestGuess.cardIndex);
-    if (state.game.theme !== "meme") {
-      playActionSound("lose", state.game.theme);
-    }
-    if (wrongGuessTimeoutRef.current !== null) {
-      window.clearTimeout(wrongGuessTimeoutRef.current);
-    }
-    wrongGuessTimeoutRef.current = window.setTimeout(() => {
-      setCardFeedback(null);
-      setWrongCardIndex(null);
-      wrongGuessTimeoutRef.current = null;
-    }, 2000);
-  }, [state.game?.rounds, viewerPlayer?.userId]);
 
   useEffect(() => {
     return () => {
@@ -858,7 +926,7 @@ export function GamePage({
       (p) => p.team === "red" && p.role !== "spymaster",
     ) ?? [];
 
-  async function loadGameData() {
+  async function loadGameData(forceRoomUpdate = false) {
     try {
       const roomResponse = await fetch(apiUrl(`/api/rooms/${roomCode}`));
       if (!roomResponse.ok) {
@@ -881,7 +949,9 @@ export function GamePage({
       }
 
       const game = normalizeGameCounts((await gameResponse.json()) as GameView);
-      applyGameSnapshot(room, game);
+      seedGameplayEvents(game);
+      applyGameSnapshot(room, game, forceRoomUpdate);
+      dispatch(setRoomData(room, forceRoomUpdate));
       dispatch(setGameReconnecting(false));
     } catch (error) {
       const message =
@@ -963,7 +1033,6 @@ export function GamePage({
         board: GameView["board"];
       }) => {
         if (isMounted) {
-          playActionSound("reveal", state.game?.theme ?? "classic");
           setState((current) => ({
             ...current,
             game: current.game
@@ -984,6 +1053,7 @@ export function GamePage({
             return;
           }
           handledConnectionIdRef.current = connectionId ?? null;
+          lastHandledEventSeqRef.current.seedNextSnapshot = true;
           dispatch(setGameReconnecting(true));
           dispatch(setGameHintMessage("Reconnected."));
           toast.info("Reconnected.");
@@ -1048,52 +1118,8 @@ export function GamePage({
     };
   }, [onReturnToLobby, roomCode, socket, user?.telegramId]);
 
-  useEffect(() => {
-    const status = state.game?.status ?? null;
-    if (status === "finished" && lastGameStatusRef.current !== "finished") {
-      if (state.game?.theme === "meme" && state.game.winningTeam) {
-        playMemeScenarioSound("win", state.game.theme, state.game.winningTeam);
-        lastGameStatusRef.current = status;
-        return;
-      }
-      const hasWon = viewerPlayer?.team === state.game?.winningTeam;
-      playActionSound(hasWon ? "win" : "lose", state.game?.theme ?? "classic");
-    }
-    lastGameStatusRef.current = status;
-  }, [
-    state.game?.status,
-    state.game?.winningTeam,
-    state.game?.theme,
-    viewerPlayer?.team,
-  ]);
-
   const [hintOverlay, setHintOverlay] = useState<HintEntry | null>(null);
   const [hintOverlayReady, setHintOverlayReady] = useState(false);
-  const hintHistoryInitializedRef = useRef(false);
-
-  useEffect(() => {
-    const hintHistory = state.game?.hintHistory ?? [];
-    const latestHint = hintHistory[hintHistory.length - 1];
-    const latestHintId = latestHint
-      ? `${new Date(latestHint.submittedAt).getTime()}-${latestHint.word}-${latestHint.number}`
-      : null;
-
-    if (!hintHistoryInitializedRef.current) {
-      hintHistoryInitializedRef.current = true;
-      if (latestHintId) {
-        lastHintIdRef.current = latestHintId;
-      }
-      return;
-    }
-
-    if (!latestHintId || latestHintId === lastHintIdRef.current) {
-      return;
-    }
-
-    lastHintIdRef.current = latestHintId;
-    setHintOverlay(latestHint);
-    playActionSound("hint", state.game?.theme ?? "classic");
-  }, [state.game?.hintHistory]);
 
   const hintOverlayAsset = hintOverlay
     ? hintSpeakerAsset(
@@ -1169,12 +1195,29 @@ export function GamePage({
     viewerPlayer,
     timerExpired,
   );
-  const { submitHint, selectCard, confirmSelection, passTurn, takeTurn } =
+  const isRoomOwner = Boolean(
+    state.room &&
+    state.room.players.some(
+      (player) =>
+        player.telegramId === user?.telegramId &&
+        state.room?.ownerIds?.includes(player.telegramId),
+    ),
+  );
+  const {
+    submitHint,
+    selectCard,
+    confirmSelection,
+    passTurn,
+    takeTurn,
+    assignPlayer,
+  } =
     useGameActions({
       socket,
       roomCode,
       telegramId: user?.telegramId,
+      room: state.room,
       game: state.game,
+      canManagePlayers: isRoomOwner,
       canSubmitHint,
       canSelectCard,
       canPassTurn,
@@ -1184,6 +1227,44 @@ export function GamePage({
       setHintMessage: (message) => dispatch(setGameHintMessage(message)),
       setHintDraft,
       setSelectedHintCardIds,
+      onOptimisticRoomUpdate: (optimisticRoom, targetTelegramId) => {
+        dispatch(setRoomData(optimisticRoom));
+        setState((current) => ({
+          ...current,
+          room: optimisticRoom,
+          game:
+            targetTelegramId === user?.telegramId && current.game
+              ? {
+                  ...current.game,
+                  role:
+                    optimisticRoom.players.find(
+                      (player) => player.telegramId === targetTelegramId,
+                    )?.role ?? current.game.role,
+                  board:
+                    optimisticRoom.players.find(
+                      (player) => player.telegramId === targetTelegramId,
+                    )?.role === "operative"
+                      ? current.game.board.map((card) =>
+                          card.revealed ? card : { ...card, color: null },
+                        )
+                      : current.game.board,
+                }
+              : current.game,
+        }));
+        const currentGame = state.game;
+        if (currentGame) {
+          latestSnapshotRef.current = {
+            gameId:
+              currentGame.gameId ?? currentGame.id ?? currentGame.roomId,
+            stateVersion: currentGame.stateVersion,
+            roomStateVersion: optimisticRoom.stateVersion,
+          };
+        }
+      },
+      onRoleAssignmentError: (message) => {
+        void refreshGameState(true);
+        toast.error(message);
+      },
       onGameUpdated: refreshGameState,
     });
   const gameFinished = state.game?.status === "finished";
@@ -1205,14 +1286,6 @@ export function GamePage({
         ),
       )
     : 0;
-  const isRoomOwner = Boolean(
-    state.room &&
-    state.room.players.some(
-      (player) =>
-        player.telegramId === user?.telegramId &&
-        state.room?.ownerIds?.includes(player.telegramId),
-    ),
-  );
   const isRoomCreator = Boolean(
     state.room &&
     user?.telegramId !== undefined &&
@@ -1355,9 +1428,9 @@ export function GamePage({
     toast.success("Starting a quick rematch.");
   }
 
-  async function refreshGameState() {
+  async function refreshGameState(forceRoomUpdate = false) {
     dispatch(setGameRefreshing(true));
-    await loadGameData();
+    await loadGameData(forceRoomUpdate);
     dispatch(setGameRefreshing(false));
   }
 
@@ -1425,51 +1498,7 @@ export function GamePage({
       return;
     }
 
-    const optimisticRoom: Room = {
-      ...state.room,
-      stateVersion: (state.room.stateVersion ?? 0) + 1,
-      players: state.room.players.map((player) =>
-        player.telegramId === targetTelegramId
-          ? { ...player, team, role }
-          : player,
-      ),
-    };
-    dispatch(setRoomData(optimisticRoom));
-    setState((current) => ({
-      ...current,
-      room: optimisticRoom,
-      game:
-        targetTelegramId === user.telegramId && current.game
-          ? {
-              ...current.game,
-              role,
-              board:
-                role === "operative"
-                  ? current.game.board.map((card) =>
-                      card.revealed ? card : { ...card, color: null },
-                    )
-                  : current.game.board,
-            }
-          : current.game,
-    }));
-
-    socket.emit(
-      "room:assignPlayer",
-      {
-        roomCode: state.room.roomCode,
-        actorTelegramId: user.telegramId,
-        targetTelegramId,
-        team,
-        role,
-        ...createRoomMutationMetadata(state.room, state.game),
-      },
-      (response?: { error?: string }) => {
-        if (response?.error) {
-          void refreshGameState();
-          toast.error(response.error);
-        }
-      },
-    );
+    assignPlayer(targetTelegramId, team, role);
     closePopup();
   }
 
@@ -1563,7 +1592,7 @@ export function GamePage({
         className={`gameplay-team-tint ${backgroundTeam === "blue" ? "is-blue" : ""}`}
       />
       <div
-        key={`${state.game.gameId ?? state.game.id}:${state.game.turnId}:${state.game.phase}:${state.game.status}:${state.game.role}:${viewerPlayer?.role}`}
+        key={`${state.game.gameId ?? state.game.id}:${state.game.turnId}:${state.game.phase}:${state.game.status}`}
         className="gameplay-screen-crossfade"
         aria-hidden="true"
       />
@@ -1887,7 +1916,6 @@ export function GamePage({
                 canTake
                 onPass={() => undefined}
                 onTake={() => {
-                  playActionSound("take", state.game.theme);
                   takeTurn();
                 }}
               />
@@ -1901,12 +1929,10 @@ export function GamePage({
                 }
                 onNumberChange={handleHintNumberChange}
                 onSubmit={() => {
-                  playActionSound("hint", state.game.theme);
                   submitHint(hintDraft.word, hintDraft.number);
                 }}
                 canPass={canPassTurn}
                 onPass={() => {
-                  playActionSound("pass", state.game.theme);
                   passTurn();
                 }}
               />
@@ -1917,11 +1943,9 @@ export function GamePage({
                 canPass={canPassTurn}
                 canTake={canTakeTurn}
                 onPass={() => {
-                  playActionSound("pass", state.game.theme);
                   passTurn();
                 }}
                 onTake={() => {
-                  playActionSound("take", state.game.theme);
                   takeTurn();
                 }}
               />

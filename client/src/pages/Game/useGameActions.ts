@@ -1,5 +1,7 @@
 import type { Socket } from "socket.io-client";
 import type { GameView } from "@/../shared/src/types/game";
+import type { Room } from "@/../shared/src/types/room";
+import { createRoomMutationMetadata } from "@/socket/mutationMetadata";
 import type {
   GameHintPayload,
   GamePassPayload,
@@ -27,7 +29,9 @@ interface UseGameActionsInput {
   socket: Socket | null;
   roomCode: string;
   telegramId?: number;
+  room: Room | null;
   game: GameView | null;
+  canManagePlayers: boolean;
   canSubmitHint: boolean;
   canSelectCard: boolean;
   canPassTurn: boolean;
@@ -37,6 +41,8 @@ interface UseGameActionsInput {
   setHintMessage: (message: string | null) => void;
   setHintDraft: (draft: { word: string; number: string }) => void;
   setSelectedHintCardIds: (ids: Set<number>) => void;
+  onOptimisticRoomUpdate: (room: Room, targetTelegramId: number) => void;
+  onRoleAssignmentError: (message: string) => void;
   onGameUpdated?: () => void | Promise<void>;
 }
 
@@ -44,7 +50,9 @@ export function useGameActions({
   socket,
   roomCode,
   telegramId,
+  room,
   game,
+  canManagePlayers,
   canSubmitHint,
   canSelectCard,
   canPassTurn,
@@ -54,6 +62,8 @@ export function useGameActions({
   setHintMessage,
   setHintDraft,
   setSelectedHintCardIds,
+  onOptimisticRoomUpdate,
+  onRoleAssignmentError,
   onGameUpdated,
 }: UseGameActionsInput) {
   const pendingRef = useRef(new Set<string>());
@@ -304,12 +314,55 @@ export function useGameActions({
     });
   }
 
+  function assignPlayer(
+    targetTelegramId: number,
+    team: "blue" | "red" | null,
+    role: "operative" | "spymaster",
+  ): void {
+    const currentGame = gameRef.current;
+    if (
+      !socket ||
+      !room ||
+      telegramId === undefined ||
+      !canManagePlayers
+    ) {
+      return;
+    }
+
+    const optimisticRoom: Room = {
+      ...room,
+      stateVersion: room.stateVersion + 1,
+      players: room.players.map((player) =>
+        player.telegramId === targetTelegramId
+          ? { ...player, team, role }
+          : player,
+      ),
+    };
+    onOptimisticRoomUpdate(optimisticRoom, targetTelegramId);
+
+    socket.emit(
+      "room:assignPlayer",
+      {
+        roomCode: room.roomCode,
+        actorTelegramId: telegramId,
+        targetTelegramId,
+        team,
+        role,
+        ...createRoomMutationMetadata(room, currentGame),
+      },
+      (response?: { error?: string }) => {
+        if (response?.error) onRoleAssignmentError(response.error);
+      },
+    );
+  }
+
   return {
     submitHint,
     selectCard,
     confirmSelection,
     passTurn,
     takeTurn,
+    assignPlayer,
   };
 }
 

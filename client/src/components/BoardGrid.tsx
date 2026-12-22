@@ -75,7 +75,7 @@ export function BoardGrid({
   return (
     <div className="grid h-full min-h-0 grid-cols-5 grid-rows-5 gap-1 sm:gap-1.5 lg:gap-2">
       {cards.map((card, index) => {
-        if (role === "spymaster") {
+        if (role === "spymaster" && card.color !== null) {
           const spymasterCard = card as SpymasterCardModel;
           const canSelectHintCard =
             !spymasterCard.revealed && spymasterCard.color === hintTeam;
