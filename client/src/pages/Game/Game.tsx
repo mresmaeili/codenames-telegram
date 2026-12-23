@@ -1,5 +1,9 @@
 import { PlayerAdminBadge } from "@/components/PlayerAdminBadge";
-import { PlayerPresenceDot } from "@/components/PlayerPresenceDot";
+import {
+  getPlayerPresenceStatus,
+  PresenceDot,
+} from "@/components/PresenceDot";
+import { GameLoadingBar } from "@/components/GameLoadingBar";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { GameLog, type GameLogEntry } from "./GameLog";
@@ -18,6 +22,7 @@ import { PageContainer } from "@/components/PageContainer";
 import { StatusPanel } from "@/components/StatusPanel";
 import { LoadingSkeleton } from "@/components/LoadingSkeleton";
 import { useAuthContext } from "@/context/AuthContext";
+import { useLocalPresenceStatus } from "@/hooks/useLocalPresenceStatus";
 import { apiUrl } from "@/config/env";
 import { useHeaderPopup } from "@/context/HeaderPopupContext";
 import { useToast } from "@/context/ToastContext";
@@ -173,31 +178,34 @@ function RoomSettingsPopupContent({
           Players in the room
         </p>
         <div className="mt-3 flex flex-wrap justify-center gap-3">
-          {room.players.map((roomPlayer) => (
-            <div
-              key={roomPlayer.userId}
-              className="flex w-16 flex-col items-center gap-1"
-            >
-              <span className="relative">
-                <img
-                  src={avatarUrlForPlayer(roomPlayer)}
-                  alt={roomPlayer.displayName}
-                  className="h-11 w-11 rounded-full border-2 border-white object-cover"
-                />
-                <PlayerPresenceDot
-                  player={roomPlayer}
-                  className="border-white"
-                />
-                <PlayerAdminBadge
-                  isAdmin={room.ownerIds.includes(roomPlayer.telegramId)}
-                  className="text-sm"
-                />
-              </span>
-              <span className="max-w-16 truncate rounded-sm bg-white/15 px-1 text-[10px] font-bold text-white">
-                {roomPlayer.displayName}
-              </span>
-            </div>
-          ))}
+          {room.players.map((roomPlayer) => {
+            const presenceStatus = getPlayerPresenceStatus(roomPlayer);
+            return (
+              <div
+                key={roomPlayer.userId}
+                className="flex w-16 flex-col items-center gap-1"
+              >
+                <span className="relative">
+                  <img
+                    src={avatarUrlForPlayer(roomPlayer)}
+                    alt={roomPlayer.displayName}
+                    className={`h-11 w-11 rounded-full border-2 border-white object-cover ${presenceStatus === "offline" ? "opacity-60" : ""}`}
+                  />
+                  <PresenceDot
+                    status={presenceStatus}
+                    className="border-white"
+                  />
+                  <PlayerAdminBadge
+                    isAdmin={room.ownerIds.includes(roomPlayer.telegramId)}
+                    className="text-sm"
+                  />
+                </span>
+                <span className="max-w-16 truncate rounded-sm bg-white/15 px-1 text-[10px] font-bold text-white">
+                  {roomPlayer.displayName}
+                </span>
+              </div>
+            );
+          })}
         </div>
       </div>
 
@@ -299,11 +307,15 @@ function PlayerRosterPopupContent({
   ownerIds,
   canManagePlayers,
   onPlayerClick,
+  localTelegramId,
+  localPresenceStatus,
 }: {
   room: Room;
   ownerIds: number[];
   canManagePlayers: boolean;
   onPlayerClick: (player: Room["players"][number]) => void;
+  localTelegramId?: number;
+  localPresenceStatus: ReturnType<typeof useLocalPresenceStatus>;
 }) {
   const groups = [
     {
@@ -347,6 +359,10 @@ function PlayerRosterPopupContent({
                     : player.team === "red"
                       ? "border-[#ff7666]"
                       : "border-white/50";
+                const presenceStatus =
+                  player.telegramId === localTelegramId
+                    ? localPresenceStatus
+                    : getPlayerPresenceStatus(player);
 
                 return (
                   <button
@@ -361,10 +377,10 @@ function PlayerRosterPopupContent({
                       <img
                         src={avatarUrlForPlayer(player)}
                         alt={player.displayName}
-                        className={`h-11 w-11 rounded-full border-3 object-cover shadow-[0_3px_8px_rgba(0,0,0,0.3)] ${borderClass}`}
+                        className={`h-11 w-11 rounded-full border-3 object-cover shadow-[0_3px_8px_rgba(0,0,0,0.3)] ${borderClass} ${presenceStatus === "offline" ? "opacity-60" : ""}`}
                       />
-                      <PlayerPresenceDot
-                        player={player}
+                      <PresenceDot
+                        status={presenceStatus}
                         className="border-white"
                       />
                       <PlayerAdminBadge
@@ -449,14 +465,21 @@ function preserveRoomPresence(room: Room, previousRoom: Room | null): Room {
   if (!previousRoom) return room;
 
   const previousPresence = new Map(
-    previousRoom.players.map((player) => [player.telegramId, player.presence]),
+    previousRoom.players.map((player) => [
+      player.telegramId,
+      { presence: player.presence, connected: player.connected },
+    ]),
   );
   return {
     ...room,
-    players: room.players.map((player) => ({
-      ...player,
-      presence: player.presence ?? previousPresence.get(player.telegramId),
-    })),
+    players: room.players.map((player) => {
+      const previous = previousPresence.get(player.telegramId);
+      return {
+        ...player,
+        presence: player.presence ?? previous?.presence,
+        connected: player.connected ?? previous?.connected,
+      };
+    }),
   };
 }
 
@@ -485,6 +508,27 @@ export function GamePage({
     hasJoinedRoom,
   } = appState.ui.game;
   const socket = useMemo(() => getSocketClient(), []);
+  const localPresenceStatus = useLocalPresenceStatus(
+    appState.socket.connectionState,
+  );
+  const [reconnectProgressVisible, setReconnectProgressVisible] =
+    useState(false);
+
+  useEffect(() => {
+    const connected =
+      appState.socket.connectionState === "connected" ||
+      appState.socket.connectionState === "resumed";
+    if (connected) {
+      if (!isReconnecting) setReconnectProgressVisible(false);
+      return;
+    }
+
+    const timeout = window.setTimeout(
+      () => setReconnectProgressVisible(true),
+      1000,
+    );
+    return () => window.clearTimeout(timeout);
+  }, [appState.socket.connectionState, isReconnecting]);
 
   function applyGameSnapshot(
     room: Room,
@@ -781,7 +825,7 @@ export function GamePage({
     onPresence: (payload) => {
       if (!Array.isArray(payload.players)) return;
       const presenceByPlayer = new Map(
-        payload.players.map((player) => [player.telegramId, player.presence]),
+        payload.players.map((player) => [player.telegramId, player]),
       );
       setState((current) =>
         current.room
@@ -789,10 +833,18 @@ export function GamePage({
               ...current,
               room: {
                 ...current.room,
-                players: current.room.players.map((player) => ({
-                  ...player,
-                  presence: presenceByPlayer.get(player.telegramId) ?? "away",
-                })),
+                players: current.room.players.map((player) => {
+                  const currentPresence = presenceByPlayer.get(
+                    player.telegramId,
+                  );
+                  return currentPresence
+                    ? {
+                        ...player,
+                        presence: currentPresence.presence,
+                        connected: currentPresence.connected,
+                      }
+                    : player;
+                }),
               },
             }
           : current,
@@ -961,7 +1013,6 @@ export function GamePage({
       dispatch(setGameJoinedRoom(false));
       if (isMounted) {
         dispatch(setGameReconnecting(true));
-        toast.error("Disconnected. Reconnecting...");
       }
     }
 
@@ -988,7 +1039,6 @@ export function GamePage({
           }
           dispatch(setGameReconnecting(true));
           playActionSound("start", state.game?.theme ?? "classic");
-          toast.success("Game starting.");
           void loadGameData();
         }
       };
@@ -1020,8 +1070,6 @@ export function GamePage({
           handledConnectionIdRef.current = connectionId ?? null;
           lastHandledEventSeqRef.current.seedNextSnapshot = true;
           dispatch(setGameReconnecting(true));
-          dispatch(setGameHintMessage("Reconnected."));
-          toast.info("Reconnected.");
           if (user?.telegramId) {
             socket.emit("room:join", {
               roomCode: roomCode.toUpperCase(),
@@ -1051,12 +1099,9 @@ export function GamePage({
         }
       };
 
-      const handleDisconnect = (reason: string) => {
+      const handleDisconnect = () => {
         if (isMounted) {
           dispatch(setGameReconnecting(true));
-          toast.error(
-            `Disconnected from the server. Attempting to reconnect... (${reason})`,
-          );
         }
       };
 
@@ -1146,20 +1191,20 @@ export function GamePage({
   const hasActiveHint = hasActiveHintForGame(state.game);
   const canSubmitHintForState = canSubmitHintForViewer(state.game, viewerPlayer);
   const canSelectCardForState = canSelectCardForViewer(state.game, viewerPlayer);
+  const isGameInteractionLocked = isReconnecting || state.loading;
   const gameLogSecondsRemaining =
     state.game?.phase === "operatives"
       ? operativeSecondsRemaining
       : spymasterSecondsRemaining;
   const timerExpired =
     gameLogSecondsRemaining !== null && gameLogSecondsRemaining <= 0;
-  const canSubmitHint = canSubmitHintForState;
-  const canSelectCard = canSelectCardForState;
-  const canPassTurn = canPassTurnForViewer(state.game, viewerPlayer);
-  const canTakeTurn = canTakeTurnForViewer(
-    state.game,
-    viewerPlayer,
-    timerExpired,
-  );
+  const canSubmitHint = canSubmitHintForState && !isGameInteractionLocked;
+  const canSelectCard = canSelectCardForState && !isGameInteractionLocked;
+  const canPassTurn =
+    canPassTurnForViewer(state.game, viewerPlayer) && !isGameInteractionLocked;
+  const canTakeTurn =
+    canTakeTurnForViewer(state.game, viewerPlayer, timerExpired) &&
+    !isGameInteractionLocked;
   const isRoomOwner = Boolean(
     state.room &&
     state.room.players.some(
@@ -1330,7 +1375,6 @@ export function GamePage({
   async function handleCopyRoomCode() {
     try {
       await navigator.clipboard.writeText(roomCode);
-      toast.success("Room code copied");
     } catch {
       toast.error("Unable to copy the room code.");
     }
@@ -1374,7 +1418,6 @@ export function GamePage({
       ...createRoomMutationMetadata(state.room, state.game),
     });
     dispatch(setGameHintMessage("Returning everyone to the lobby..."));
-    toast.success("Returning everyone to the lobby.");
   }
 
   function handleQuickRematch() {
@@ -1390,7 +1433,6 @@ export function GamePage({
       ...createRoomMutationMetadata(state.room, state.game),
     });
     dispatch(setGameHintMessage("Starting a quick rematch..."));
-    toast.success("Starting a quick rematch.");
   }
 
   async function refreshGameState(forceRoomUpdate = false) {
@@ -1509,6 +1551,8 @@ export function GamePage({
         ownerIds={state.room.ownerIds}
         canManagePlayers={isRoomOwner}
         onPlayerClick={handleGamePlayerClick}
+        localTelegramId={user?.telegramId}
+        localPresenceStatus={localPresenceStatus}
       />,
       "Players",
     );
@@ -1516,7 +1560,12 @@ export function GamePage({
   }
 
   if (state.loading) {
-    return <GameLoadingState />;
+    return (
+      <>
+        <GameLoadingBar visible />
+        <GameLoadingState />
+      </>
+    );
   }
 
   if (state.error || !state.room || !state.game) {
@@ -1529,8 +1578,6 @@ export function GamePage({
       : state.game.currentTurn;
 
   const finishReason = gameCompletionLabel ?? "Game complete";
-  const showReconnectNotice =
-    isReconnecting || appState.socket.connectionState === "resumed";
   const dockStatus = timerExpired
     ? "Overtime — play continues"
     : isActiveSpymaster
@@ -1552,6 +1599,9 @@ export function GamePage({
       className={`gameplay-shell bg-[#d66055] text-white ${themeClass}`}
       data-turn={backgroundTeam}
     >
+      <GameLoadingBar
+        visible={isReconnecting && reconnectProgressVisible}
+      />
       <div
         aria-hidden="true"
         className={`gameplay-team-tint ${backgroundTeam === "blue" ? "is-blue" : ""}`}
@@ -1566,7 +1616,7 @@ export function GamePage({
           playerCount={getPlayerCount(state.room)}
           roomCode={roomCode}
           refreshingGame={refreshingGame}
-          connectionState={appState.socket.connectionState}
+          localPresenceStatus={localPresenceStatus}
           onShowPlayers={handleShowPlayers}
           onCopyRoomCode={() => void handleCopyRoomCode()}
           onLeave={onLeave}
@@ -1626,6 +1676,8 @@ export function GamePage({
                 active={isBlueTurn}
                 canManagePlayers={isRoomOwner}
                 onPlayerClick={handleGamePlayerClick}
+                localTelegramId={user?.telegramId}
+                localPresenceStatus={localPresenceStatus}
                 className="h-24 shrink-0"
               />
               <div className="flex self-center items-center justify-center gap-5 px-2 py-1">
@@ -1646,6 +1698,8 @@ export function GamePage({
                 active={isBlueTurn}
                 canManagePlayers={isRoomOwner}
                 onPlayerClick={handleGamePlayerClick}
+                localTelegramId={user?.telegramId}
+                localPresenceStatus={localPresenceStatus}
               />
               <GameLog
                 entries={gameLog}
@@ -1660,27 +1714,27 @@ export function GamePage({
             <section className="game-board-column">
               <div className="game-board-stage">
                 <div className="game-turn-overlay">
-                  {!isReconnecting ? (
-                    <TurnBanner
-                      instruction={turnInstruction}
-                      resultReason={
-                        gameFinished ? (gameCompletionLabel ?? undefined) : undefined
-                      }
-                      waitingForPlayer={waitingForSpymaster}
-                      waitingTeam={
-                        isViewerOperative && !hasActiveHint
-                          ? state.game.currentTurn
-                          : undefined
-                      }
-                      showConfirmHint={
-                        isViewerOperative && hasActiveHint && selectedCardActive
-                      }
-                    />
-                  ) : null}
+                  <TurnBanner
+                    instruction={turnInstruction}
+                    resultReason={
+                      gameFinished ? (gameCompletionLabel ?? undefined) : undefined
+                    }
+                    waitingForPlayer={waitingForSpymaster}
+                    waitingTeam={
+                      isViewerOperative && !hasActiveHint
+                        ? state.game.currentTurn
+                        : undefined
+                    }
+                    showConfirmHint={
+                      isViewerOperative && hasActiveHint && selectedCardActive
+                    }
+                  />
                 </div>
                 <div
                   className="game-board-anchor"
                   data-game-board-anchor
+                  inert={isGameInteractionLocked}
+                  aria-disabled={isGameInteractionLocked}
                 >
                   <GameBoardSurface
                     game={state.game}
@@ -1743,6 +1797,8 @@ export function GamePage({
                 active={isRedTurn}
                 canManagePlayers={isRoomOwner}
                 onPlayerClick={handleGamePlayerClick}
+                localTelegramId={user?.telegramId}
+                localPresenceStatus={localPresenceStatus}
                 className="h-24 shrink-0"
               />
               <div className="flex self-center items-center justify-center gap-5 px-2 py-1">
@@ -1763,6 +1819,8 @@ export function GamePage({
                 active={isRedTurn}
                 canManagePlayers={isRoomOwner}
                 onPlayerClick={handleGamePlayerClick}
+                localTelegramId={user?.telegramId}
+                localPresenceStatus={localPresenceStatus}
               />
             </aside>
           </div>
@@ -1927,17 +1985,6 @@ export function GamePage({
         </footer>
       </div>
 
-      <div
-        className={`gameplay-floating-notice ${showReconnectNotice ? "is-visible" : ""}`}
-        role="status"
-        aria-live="polite"
-      >
-        {isReconnecting
-          ? "Syncing game state"
-          : appState.socket.connectionState === "resumed"
-            ? "Connection resumed"
-            : ""}
-      </div>
     </div>
   );
 }

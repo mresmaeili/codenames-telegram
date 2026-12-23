@@ -134,13 +134,24 @@ try {
 
   await secondContext.setOffline(true);
   await secondPage
-    .getByText(/Disconnected from the server|Attempting to reconnect/i)
-    .waitFor({ state: "visible", timeout: 10_000 })
-    .catch(() => undefined);
+    .locator(".game-loading-bar")
+    .waitFor({ state: "visible", timeout: 10_000 });
+  await secondPage.getByLabel("Reconnecting").first().waitFor({
+    state: "visible",
+    timeout: 10_000,
+  });
   await secondContext.setOffline(false);
 
   const resumedSnapshot = await readGameSnapshot(secondPage);
   assert.deepEqual(resumedSnapshot, secondSnapshot);
+  await secondPage
+    .locator(".game-loading-bar")
+    .waitFor({ state: "hidden", timeout: 10_000 });
+  assert.equal(await secondPage.locator(".app-toast.is-visible").count(), 0);
+  assert.equal(
+    await secondPage.getByText(/Connection resumed|Reconnected/i).count(),
+    0,
+  );
   console.log("Browser reconnect smoke test passed.");
 } finally {
   try {

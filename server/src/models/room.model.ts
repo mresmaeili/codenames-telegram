@@ -50,6 +50,10 @@ const roomPlayerSchema = new Schema<RoomPlayer>(
       required: true,
       default: Date.now,
     },
+    connected: {
+      type: Boolean,
+      default: false,
+    },
   },
   { _id: false },
 );

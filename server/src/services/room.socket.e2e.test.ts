@@ -76,6 +76,7 @@ test(
     const originalGameUpdate = gameRepository.update;
     const originalRoomFindOne = RoomModel.findOne;
     const originalRoomFindById = RoomModel.findById;
+    const originalRoomUpdateOne = RoomModel.updateOne;
     const originalUserFindOne = UserModel.findOne;
     const originalWordPoolFindOne = WordPoolModel.findOne;
     const originalGameDeleteOne = GameModel.deleteOne;
@@ -118,8 +119,27 @@ test(
     let gameSequence = 0;
     roomRepository.findByCode = async (roomCode) =>
       roomCode.toUpperCase() === room.roomCode ? room : null;
-    RoomModel.findOne = (() => ({ exec: async () => room })) as never;
+    RoomModel.findOne = (() => ({
+      select: () => ({ exec: async () => room }),
+      exec: async () => room,
+    })) as never;
     RoomModel.findById = (() => ({ exec: async () => room })) as never;
+    RoomModel.updateOne = ((filter: unknown, update: unknown) => ({
+      exec: async () => {
+        const userId = (filter as { "players.userId"?: string })[
+          "players.userId"
+        ];
+        const player = room.players.find(
+          (roomPlayer) => roomPlayer.userId === userId,
+        );
+        if (!player) return { matchedCount: 0 };
+        player.connected =
+          (update as { $set?: Record<string, unknown> }).$set?.[
+            "players.$.connected"
+          ] === true;
+        return { matchedCount: 1 };
+      },
+    })) as never;
     UserModel.findOne = (async ({ telegramId }: { telegramId: number }) => ({
       _id: { toString: () => `user-${telegramId}` },
     })) as never;
@@ -549,6 +569,7 @@ test(
       gameRepository.update = originalGameUpdate;
       RoomModel.findOne = originalRoomFindOne;
       RoomModel.findById = originalRoomFindById;
+      RoomModel.updateOne = originalRoomUpdateOne;
       UserModel.findOne = originalUserFindOne;
       WordPoolModel.findOne = originalWordPoolFindOne;
       GameModel.deleteOne = originalGameDeleteOne;

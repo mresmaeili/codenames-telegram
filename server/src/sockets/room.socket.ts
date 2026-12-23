@@ -215,6 +215,10 @@ export function registerRoomSocketHandlers(
             ? payload.ownerAvatarId
             : undefined,
       });
+      const owner = room.players.find(
+        (player) => player.telegramId === payload.ownerTelegramId,
+      );
+      if (!owner) throw new Error("Room owner was not added to the room.");
 
       await joinSocketRoleRooms(
         socket,
@@ -226,14 +230,18 @@ export function registerRoomSocketHandlers(
         ...socket.data,
         telegramId: payload.ownerTelegramId,
         roomCode: room.roomCode,
+        userId: owner.userId,
       };
-      markSocketPresence(
+      await markSocketPresence(
         io,
         room.roomCode,
+        owner.userId,
         payload.ownerTelegramId,
         "online",
         socket.id,
       );
+      owner.connected = true;
+      owner.presence = "online";
       socket.emit("room:created", room);
       io.to(room.roomCode).emit("room:updated", room);
     } catch (error) {
@@ -277,6 +285,7 @@ export function registerRoomSocketHandlers(
       const joinedPlayer = room.players.find(
         (player) => player.telegramId === payload.telegramId,
       );
+      if (!joinedPlayer) throw new Error("Joined player was not found.");
       await joinSocketRoleRooms(
         socket,
         room.roomCode,
@@ -287,14 +296,18 @@ export function registerRoomSocketHandlers(
         ...socket.data,
         telegramId: payload.telegramId,
         roomCode: room.roomCode,
+        userId: joinedPlayer.userId,
       };
-      markSocketPresence(
+      await markSocketPresence(
         io,
         room.roomCode,
+        joinedPlayer.userId,
         payload.telegramId,
         "online",
         socket.id,
       );
+      joinedPlayer.connected = true;
+      joinedPlayer.presence = "online";
       io.to(room.roomCode).emit("room:updated", room);
     } catch (error) {
       const message =
@@ -823,7 +836,7 @@ export function registerRoomSocketHandlers(
       }
 
       const otherTabCount =
-        getActiveSocketCount(normalizedRoomCode, leavingPlayer.telegramId) -
+        getActiveSocketCount(normalizedRoomCode, leavingPlayer.userId) -
         (socket.data?.roomCode === normalizedRoomCode ? 1 : 0);
       if (otherTabCount <= 0) {
         const room = await leaveRoom({
@@ -834,9 +847,10 @@ export function registerRoomSocketHandlers(
           io.to(normalizedRoomCode).emit("room:updated", room);
         }
       }
-      markSocketPresence(
+      await markSocketPresence(
         io,
         normalizedRoomCode,
+        leavingPlayer.userId,
         leavingPlayer.telegramId,
         "offline",
         socket.id,

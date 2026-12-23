@@ -136,8 +136,12 @@ try {
       await assertBoardStable("Role / operative");
       await selectStage("Network", 8);
       await page.getByRole("button", { name: "reconnecting" }).click();
+      await page.locator(".game-loading-bar").waitFor({ state: "visible" });
+      await page.getByLabel("Reconnecting").first().waitFor({ state: "visible" });
       await assertBoardStable("Network / reconnecting");
       await page.getByRole("button", { name: "resumed" }).click();
+      await page.locator(".game-loading-bar").waitFor({ state: "hidden" });
+      assert.equal(await page.getByText(/Connection resumed|Reconnected/i).count(), 0);
       await assertBoardStable("Network / resumed");
       await page.getByRole("button", { name: "connected" }).click();
       await assertBoardStable("Network / connected");

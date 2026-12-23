@@ -1,6 +1,10 @@
 import { avatarUrlForPlayerInTheme } from "@/lib/avatar";
 import { PlayerAdminBadge } from "@/components/PlayerAdminBadge";
-import { PlayerPresenceDot } from "@/components/PlayerPresenceDot";
+import {
+  getPlayerPresenceStatus,
+  PresenceDot,
+  type PresenceDotStatus,
+} from "@/components/PresenceDot";
 import type { Room } from "../../../../shared/src/types/room";
 
 interface LobbyAssignmentsPanelProps {
@@ -20,6 +24,8 @@ interface LobbyAssignmentsPanelProps {
   theme?: Room["settings"]["theme"];
   activeTeam?: "blue" | "red" | null;
   activeRole?: "operative" | "spymaster" | null;
+  localTelegramId?: number;
+  localPresenceStatus?: PresenceDotStatus;
 }
 
 function PlayerList({
@@ -28,12 +34,16 @@ function PlayerList({
   canManagePlayers,
   onPlayerClick,
   theme,
+  localTelegramId,
+  localPresenceStatus,
 }: {
   players: Room["players"];
   ownerIds: number[];
   canManagePlayers: boolean;
   onPlayerClick?: (player: Room["players"][number]) => void;
   theme?: Room["settings"]["theme"];
+  localTelegramId?: number;
+  localPresenceStatus?: PresenceDotStatus;
 }) {
   if (players.length === 0) {
     return null;
@@ -41,33 +51,39 @@ function PlayerList({
 
   return (
     <div className="my-2 flex min-h-10 flex-wrap items-center justify-center gap-1">
-      {players.map((player) => (
-        <button
-          key={player.userId}
-          type="button"
-          onClick={() => onPlayerClick?.(player)}
-          disabled={!canManagePlayers}
-          className="flex min-h-0 flex-col items-center gap-0.5 rounded-full px-1 py-0.5"
-        >
-          <span className="relative">
-            <img
-              src={avatarUrlForPlayerInTheme(
-                player,
-                theme,
-                player.role ?? "operative",
-              )}
-              alt={player.displayName}
-              title={player.displayName}
-              className="h-9 w-9 rounded-full border-2 border-white/70 object-cover object-top shadow-[0_2px_5px_rgba(0,0,0,0.25)]"
-            />
-            <PlayerPresenceDot player={player} className="border-white" />
-            <PlayerAdminBadge isAdmin={ownerIds.includes(player.telegramId)} />
-          </span>
-          <span className="max-w-18 truncate rounded-sm bg-black/65 px-1.5 text-[10px] font-bold text-white whitespace-nowrap">
-            {player.displayName}
-          </span>
-        </button>
-      ))}
+      {players.map((player) => {
+        const presenceStatus =
+          player.telegramId === localTelegramId && localPresenceStatus
+            ? localPresenceStatus
+            : getPlayerPresenceStatus(player);
+        return (
+          <button
+            key={player.userId}
+            type="button"
+            onClick={() => onPlayerClick?.(player)}
+            disabled={!canManagePlayers}
+            className="flex min-h-0 flex-col items-center gap-0.5 rounded-full px-1 py-0.5"
+          >
+            <span className="relative">
+              <img
+                src={avatarUrlForPlayerInTheme(
+                  player,
+                  theme,
+                  player.role ?? "operative",
+                )}
+                alt={player.displayName}
+                title={player.displayName}
+                className={`h-9 w-9 rounded-full border-2 border-white/70 object-cover object-top shadow-[0_2px_5px_rgba(0,0,0,0.25)] ${presenceStatus === "offline" ? "opacity-60" : ""}`}
+              />
+              <PresenceDot status={presenceStatus} className="border-white" />
+              <PlayerAdminBadge isAdmin={ownerIds.includes(player.telegramId)} />
+            </span>
+            <span className="max-w-18 truncate rounded-sm bg-black/65 px-1.5 text-[10px] font-bold text-white whitespace-nowrap">
+              {player.displayName}
+            </span>
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -84,6 +100,8 @@ function TeamRoleSection({
   theme,
   activeTeam,
   activeRole,
+  localTelegramId,
+  localPresenceStatus,
 }: {
   team: "blue" | "red";
   role: "operative" | "spymaster";
@@ -102,6 +120,8 @@ function TeamRoleSection({
   theme?: Room["settings"]["theme"];
   activeTeam?: "blue" | "red" | null;
   activeRole?: "operative" | "spymaster" | null;
+  localTelegramId?: number;
+  localPresenceStatus?: PresenceDotStatus;
 }) {
   const panelClasses = `lobby-team-card ${team === "blue" ? "lobby-team-card-blue" : "lobby-team-card-red"} ${theme === "persian" ? "lobby-team-card-persian" : ""} rounded-xl border-2 p-2 text-white shadow-[inset_0_0_0_1px_rgba(255,255,255,0.25),0_8px_16px_rgba(0,0,0,0.3)] ${activeTeam === team && activeRole === role ? "border-[#76f21b]" : team === "blue" ? "border-[#75eaff]/70" : "border-[#ffc2aa]/80"}`;
 
@@ -120,6 +140,8 @@ function TeamRoleSection({
         canManagePlayers={canManagePlayers}
         onPlayerClick={onPlayerClick}
         theme={theme}
+        localTelegramId={localTelegramId}
+        localPresenceStatus={localPresenceStatus}
       />
       <button
         type="button"
@@ -145,6 +167,8 @@ export function LobbyAssignmentsPanel({
   activeTeam = null,
   activeRole = null,
   theme,
+  localTelegramId,
+  localPresenceStatus,
 }: LobbyAssignmentsPanelProps) {
   return (
     <>
@@ -172,6 +196,8 @@ export function LobbyAssignmentsPanel({
             theme={theme}
             activeTeam={activeTeam}
             activeRole={activeRole}
+            localTelegramId={localTelegramId}
+            localPresenceStatus={localPresenceStatus}
           />
         ))}
       </div>
@@ -200,6 +226,8 @@ export function LobbyAssignmentsPanel({
             theme={theme}
             activeTeam={activeTeam}
             activeRole={activeRole}
+            localTelegramId={localTelegramId}
+            localPresenceStatus={localPresenceStatus}
           />
         ))}
       </div>

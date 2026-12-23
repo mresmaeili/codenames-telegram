@@ -145,7 +145,11 @@ export function useLobby({ roomCode }: LobbyHookOptions) {
 
     const handlePresence = (payload: {
       roomCode?: unknown;
-      players?: Array<{ telegramId: number; presence: "online" | "offline" }>;
+      players?: Array<{
+        telegramId: number;
+        presence: "online" | "offline";
+        connected: boolean;
+      }>;
     }) => {
       if (
         !isMounted ||
@@ -156,7 +160,7 @@ export function useLobby({ roomCode }: LobbyHookOptions) {
       }
 
       const presenceByPlayer = new Map(
-        payload.players.map((player) => [player.telegramId, player.presence]),
+        payload.players.map((player) => [player.telegramId, player]),
       );
       setLobbyState((current) =>
         current.room
@@ -164,19 +168,27 @@ export function useLobby({ roomCode }: LobbyHookOptions) {
               ...current,
               room: {
                 ...current.room,
-                players: current.room.players.map((player) => ({
-                  ...player,
-                  presence: presenceByPlayer.get(player.telegramId) ?? "away",
-                })),
+                players: current.room.players.map((player) => {
+                  const currentPresence = presenceByPlayer.get(
+                    player.telegramId,
+                  );
+                  return currentPresence
+                    ? {
+                        ...player,
+                        presence: currentPresence.presence,
+                        connected: currentPresence.connected,
+                      }
+                    : player;
+                }),
               },
             }
           : current,
       );
 
       const nextPresence = Object.fromEntries(
-        Array.from(presenceByPlayer.entries()).map(([telegramId, status]) => [
+        Array.from(presenceByPlayer.entries()).map(([telegramId, player]) => [
           Number(telegramId),
-          status,
+          player.presence,
         ]),
       ) as Record<number, "online" | "offline" | "away">;
       dispatch(setRoomPresence(nextPresence));

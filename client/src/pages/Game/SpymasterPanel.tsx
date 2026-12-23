@@ -2,7 +2,11 @@ import type { Room, Team } from "@/../shared/src/types/room";
 import type { GameTheme } from "@/../shared/src/types/theme";
 import { avatarUrlForPlayerInTheme } from "@/lib/avatar";
 import { PlayerAdminBadge } from "@/components/PlayerAdminBadge";
-import { PlayerPresenceDot } from "@/components/PlayerPresenceDot";
+import {
+  getPlayerPresenceStatus,
+  PresenceDot,
+  type PresenceDotStatus,
+} from "@/components/PresenceDot";
 
 interface SpymasterPanelProps {
   team: Team;
@@ -14,6 +18,8 @@ interface SpymasterPanelProps {
   className?: string;
   compact?: boolean;
   theme?: GameTheme;
+  localTelegramId?: number;
+  localPresenceStatus?: PresenceDotStatus;
 }
 
 const panelStyles = {
@@ -41,8 +47,16 @@ export function SpymasterPanel({
   className = "",
   compact = false,
   theme,
+  localTelegramId,
+  localPresenceStatus,
 }: SpymasterPanelProps) {
   const styles = panelStyles[team];
+  const presenceStatus =
+    player?.telegramId === localTelegramId && localPresenceStatus
+      ? localPresenceStatus
+      : player
+        ? getPlayerPresenceStatus(player)
+        : "offline";
 
   return (
     <div
@@ -74,10 +88,10 @@ export function SpymasterPanel({
                   src={avatarUrlForPlayerInTheme(player, theme, "spymaster")}
                   alt={player.displayName}
                   title={player.displayName}
-                  className="block h-full w-full object-cover"
+                  className={`block h-full w-full object-cover ${presenceStatus === "offline" ? "opacity-60" : ""}`}
                 />
               </span>
-              <PlayerPresenceDot player={player} className="border-white" />
+              <PresenceDot status={presenceStatus} className="border-white" />
               <PlayerAdminBadge
                 isAdmin={ownerIds.includes(player.telegramId)}
               />

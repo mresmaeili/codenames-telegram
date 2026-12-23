@@ -131,15 +131,19 @@ export function createSocketServer(
     socket.on("disconnect", (_reason: string) => {
       if (
         typeof socket.data?.roomCode === "string" &&
-        typeof socket.data?.telegramId === "number"
+        typeof socket.data?.telegramId === "number" &&
+        typeof socket.data?.userId === "string"
       ) {
-        markSocketPresence(
+        void markSocketPresence(
           io,
           socket.data.roomCode,
+          socket.data.userId,
           socket.data.telegramId,
           "offline",
           socket.id,
-        );
+        ).catch((error: unknown) => {
+          console.error("Unable to process socket disconnect presence.", error);
+        });
       }
     });
 

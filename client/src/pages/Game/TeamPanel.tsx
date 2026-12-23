@@ -2,7 +2,11 @@ import type { Room, Team } from "@/../shared/src/types/room";
 import type { GameTheme } from "@/../shared/src/types/theme";
 import { avatarUrlForPlayerInTheme } from "@/lib/avatar";
 import { PlayerAdminBadge } from "@/components/PlayerAdminBadge";
-import { PlayerPresenceDot } from "@/components/PlayerPresenceDot";
+import {
+  getPlayerPresenceStatus,
+  PresenceDot,
+  type PresenceDotStatus,
+} from "@/components/PresenceDot";
 
 interface TeamPanelProps {
   team: Team;
@@ -15,6 +19,8 @@ interface TeamPanelProps {
   className?: string;
   compact?: boolean;
   theme?: GameTheme;
+  localTelegramId?: number;
+  localPresenceStatus?: PresenceDotStatus;
 }
 
 const teamStyles = {
@@ -49,6 +55,8 @@ export function TeamPanel({
   className = "",
   compact = false,
   theme,
+  localTelegramId,
+  localPresenceStatus,
 }: TeamPanelProps) {
   const styles = teamStyles[team];
 
@@ -63,34 +71,43 @@ export function TeamPanel({
       </div>
       <div className={`flex ${compact ? "h-9 min-h-9" : "h-10 min-h-10"} items-end justify-center gap-1`}>
         <div className="flex h-full w-full items-end justify-center -space-x-2">
-          {operatives.slice(0, 3).map((player, index) => (
-            <button
-              key={player.userId}
-              type="button"
-              onClick={() => onPlayerClick(player)}
-              disabled={!canManagePlayers}
-              className="flex flex-col items-center rounded-full disabled:cursor-default"
-              aria-label={`Manage ${player.displayName}`}
-            >
-              <span className="relative">
-                <img
-                  src={avatarUrlForPlayerInTheme(player, theme, "operative")}
-                  alt={player.displayName}
-                  title={player.displayName}
-                  className={`${compact ? "h-6 w-6" : "h-7 w-7"} rounded-full border border-white/60 object-cover shadow-[0_3px_7px_rgba(0,0,0,0.25)]`}
-                />
-                <PlayerPresenceDot player={player} className="border-white" />
-                <PlayerAdminBadge
-                  isAdmin={ownerIds.includes(player.telegramId)}
-                />
-              </span>
-              <span
-                className={`${compact ? "text-[7px]" : "text-[8px]"} mt-0.5 max-w-14 truncate font-bold leading-none text-white/90`}
+          {operatives.slice(0, 3).map((player) => {
+            const presenceStatus =
+              player.telegramId === localTelegramId && localPresenceStatus
+                ? localPresenceStatus
+                : getPlayerPresenceStatus(player);
+            return (
+              <button
+                key={player.userId}
+                type="button"
+                onClick={() => onPlayerClick(player)}
+                disabled={!canManagePlayers}
+                className="flex flex-col items-center rounded-full disabled:cursor-default"
+                aria-label={`Manage ${player.displayName}`}
               >
-                {player.displayName}
-              </span>
-            </button>
-          ))}
+                <span className="relative">
+                  <img
+                    src={avatarUrlForPlayerInTheme(player, theme, "operative")}
+                    alt={player.displayName}
+                    title={player.displayName}
+                    className={`${compact ? "h-6 w-6" : "h-7 w-7"} rounded-full border border-white/60 object-cover shadow-[0_3px_7px_rgba(0,0,0,0.25)] ${presenceStatus === "offline" ? "opacity-60" : ""}`}
+                  />
+                  <PresenceDot
+                    status={presenceStatus}
+                    className="border-white"
+                  />
+                  <PlayerAdminBadge
+                    isAdmin={ownerIds.includes(player.telegramId)}
+                  />
+                </span>
+                <span
+                  className={`${compact ? "text-[7px]" : "text-[8px]"} mt-0.5 max-w-14 truncate font-bold leading-none text-white/90`}
+                >
+                  {player.displayName}
+                </span>
+              </button>
+            );
+          })}
           {operatives.length === 0 ? (
             <div className="flex h-7 w-7 items-center justify-center rounded-full bg-white/10 text-base shadow-[0_3px_7px_rgba(0,0,0,0.25)]">
               {styles.fallback}

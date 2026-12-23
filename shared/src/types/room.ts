@@ -17,6 +17,7 @@ export interface RoomPlayer {
   role: PlayerRole;
   joinedAt: Date;
   presence?: PlayerPresence;
+  connected?: boolean;
 }
 
 export interface RoomSettings {

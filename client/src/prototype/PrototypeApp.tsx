@@ -10,6 +10,8 @@ import {
 import { GameLog, type GameLogEntry } from "@/pages/Game/GameLog";
 import { GameBoardSurface } from "@/pages/Game/GameBoardSurface";
 import { GameHeaderBar } from "@/pages/Game/GameHeaderBar";
+import { GameLoadingBar } from "@/components/GameLoadingBar";
+import { useLocalPresenceStatus } from "@/hooks/useLocalPresenceStatus";
 import { HintComposer } from "@/pages/Game/HintComposer";
 import { GuestEntryPanel } from "@/pages/Home/Home";
 import { SpymasterPanel } from "@/pages/Game/SpymasterPanel";
@@ -40,7 +42,7 @@ const stages = [
   { label: "Select", title: "Card selected; confirm or cancel" },
   { label: "Switch", title: "Turn switched to the other team" },
   { label: "Role", title: "Live role changes" },
-  { label: "Network", title: "Reconnecting and resumed" },
+  { label: "Network", title: "Quiet presence and silent recovery" },
   { label: "Finish", title: "Finished game and replay" },
 ] as const;
 
@@ -166,6 +168,7 @@ function GamePreview({
   const viewerId = stage === 2 ? "prototype-red-spymaster" : "prototype-red-operative";
   const isOwner = stage === 2 || (stage === 1 && ownerView);
   const isReconnecting = stage === 8 && connectionState === "reconnecting";
+  const localPresenceStatus = useLocalPresenceStatus(connectionState);
   const isFinished = stage === 9;
   const isSelected = stage === 5 && selectedIndex !== null;
   const canSelect = (stage === 4 || stage === 5) && displayRole === "operative";
@@ -234,6 +237,10 @@ function GamePreview({
           onPlayerClick={() => undefined}
           className={compact ? "min-w-0 flex-1" : "h-24 shrink-0"}
           compact={compact}
+          localTelegramId={
+            room.players.find((player) => player.userId === viewerId)?.telegramId
+          }
+          localPresenceStatus={localPresenceStatus}
         />
         <div className="flex self-center items-center justify-center gap-4 px-1 py-1">
           {team === "red" ? (
@@ -268,6 +275,10 @@ function GamePreview({
           onPlayerClick={() => undefined}
           className={compact ? "min-w-0" : ""}
           compact={compact}
+          localTelegramId={
+            room.players.find((player) => player.userId === viewerId)?.telegramId
+          }
+          localPresenceStatus={localPresenceStatus}
         />
       </>
     );
@@ -279,6 +290,9 @@ function GamePreview({
       data-turn={game.currentTurn}
       data-prototype-stage={stage}
     >
+      <GameLoadingBar
+        visible={isReconnecting && localPresenceStatus === "reconnecting"}
+      />
       <div
         aria-hidden="true"
         className={`gameplay-team-tint ${game.currentTurn === "blue" ? "is-blue" : ""}`}
@@ -293,7 +307,7 @@ function GamePreview({
           playerCount={room.players.length}
           roomCode={room.roomCode}
           refreshingGame={false}
-          connectionState={connectionState}
+          localPresenceStatus={localPresenceStatus}
           onShowPlayers={() => undefined}
           onCopyRoomCode={() => undefined}
           onLeave={() => setStage(1)}
@@ -359,28 +373,27 @@ function GamePreview({
         <section className="game-board-column">
           <div className="game-board-stage">
             <div className="game-turn-overlay">
-              {!isReconnecting ? (
-                <TurnBanner
-                  instruction={instruction}
-                  resultReason={isFinished ? "All red cards revealed" : undefined}
-                  waitingTeam={stage === 3 ? "red" : undefined}
-                  waitingForPlayer={
-                    stage === 3
-                      ? room.players.find(
-                          (player) =>
-                            player.team === "red" && player.role === "spymaster",
-                        )
-                      : undefined
-                  }
-                  showConfirmHint={isSelected}
-                />
-              ) : null}
+              <TurnBanner
+                instruction={instruction}
+                resultReason={isFinished ? "All red cards revealed" : undefined}
+                waitingTeam={stage === 3 ? "red" : undefined}
+                waitingForPlayer={
+                  stage === 3
+                    ? room.players.find(
+                        (player) =>
+                          player.team === "red" && player.role === "spymaster",
+                      )
+                    : undefined
+                }
+                showConfirmHint={isSelected}
+              />
             </div>
           <div
             ref={boardAnchorRef}
             data-prototype-board-anchor
             data-game-board-anchor
             className="game-board-anchor"
+            inert={isReconnecting}
           >
             <GameBoardSurface
               game={game}
@@ -501,13 +514,6 @@ function GamePreview({
           )}
         </div>
       </footer>
-      </div>
-      <div
-        className={`gameplay-floating-notice ${isReconnecting ? "is-visible" : ""}`}
-        role="status"
-        aria-live="polite"
-      >
-        {isReconnecting ? "Syncing game state" : ""}
       </div>
     </div>
   );

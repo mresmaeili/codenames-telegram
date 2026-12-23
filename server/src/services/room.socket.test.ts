@@ -98,26 +98,139 @@ test("shouldAllowDevSocketAuth requires the server dev flag and a local origin",
   );
 });
 
-test("tracks multiple active sockets for one player without going offline early", () => {
-  const updates: Array<{ players: Array<{ telegramId: number; presence: string }> }> = [];
+function stubPresenceRoomModel(userId = "user-77", telegramId = 77) {
+  const model = RoomModel as unknown as {
+    updateOne: (
+      filter: unknown,
+      update: unknown,
+    ) => { exec: () => Promise<{ matchedCount: number }> };
+    findOne: (
+      filter: unknown,
+    ) => {
+      select: (fields: string) => {
+        exec: () => Promise<{
+          players: Array<{
+            userId: string;
+            telegramId: number;
+            connected: boolean;
+          }>;
+        }>;
+      };
+    };
+  };
+  const originalUpdateOne = model.updateOne;
+  const originalFindOne = model.findOne;
+  let connected = false;
+
+  model.updateOne = (_filter, update) => ({
+    exec: async () => {
+      connected = Boolean(
+        (update as { $set?: Record<string, unknown> }).$set?.[
+          "players.$.connected"
+        ],
+      );
+      return { matchedCount: 1 };
+    },
+  });
+  model.findOne = () => ({
+    select: () => ({
+      exec: async () => ({
+        players: [{ userId, telegramId, connected }],
+      }),
+    }),
+  });
+
+  return () => {
+    model.updateOne = originalUpdateOne;
+    model.findOne = originalFindOne;
+  };
+}
+
+test("tracks multiple active sockets for one player without going offline early", async () => {
+  const restoreRoomModel = stubPresenceRoomModel();
+  const updates: Array<{
+    players: Array<{ telegramId: number; presence: string; connected: boolean }>;
+  }> = [];
   const io = {
     to: () => ({
-      emit: (_event: string, payload: { players: Array<{ telegramId: number; presence: string }> }) => {
-        updates.push(payload);
+      emit: (event: string, payload: { players: typeof updates[number]["players"] }) => {
+        if (event === "room:presence") updates.push(payload);
       },
     }),
   } as unknown as Parameters<typeof markSocketPresence>[0];
   const roomCode = `MULTI${Date.now()}`;
 
-  markSocketPresence(io, roomCode, 77, "online", "socket-a");
-  markSocketPresence(io, roomCode, 77, "online", "socket-b");
-  markSocketPresence(io, roomCode, 77, "offline", "socket-a");
+  try {
+    await markSocketPresence(io, roomCode, "user-77", 77, "online", "socket-a");
+    await markSocketPresence(io, roomCode, "user-77", 77, "online", "socket-b");
+    await markSocketPresence(
+      io,
+      roomCode,
+      "user-77",
+      77,
+      "offline",
+      "socket-a",
+    );
 
-  assert.equal(getActiveSocketCount(roomCode, 77), 1);
-  assert.equal(
-    updates[updates.length - 1]?.players[0]?.presence,
-    "online",
-  );
+    assert.equal(getActiveSocketCount(roomCode, "user-77"), 1);
+    assert.equal(
+      updates[updates.length - 1]?.players[0]?.presence,
+      "online",
+    );
+  } finally {
+    restoreRoomModel();
+  }
+});
+
+test("debounces offline presence and restores it silently on a quick reconnect", async (context) => {
+  const restoreRoomModel = stubPresenceRoomModel();
+  const updates: Array<{
+    players: Array<{ telegramId: number; presence: string; connected: boolean }>;
+  }> = [];
+  const io = {
+    to: () => ({
+      emit: (event: string, payload: { players: typeof updates[number]["players"] }) => {
+        if (event === "room:presence") updates.push(payload);
+      },
+    }),
+  } as unknown as Parameters<typeof markSocketPresence>[0];
+  const roomCode = `GRACE${Date.now()}`;
+
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    await markSocketPresence(io, roomCode, "user-77", 77, "online", "socket-a");
+    const presenceUpdatesBeforeDisconnect = updates.length;
+    await markSocketPresence(io, roomCode, "user-77", 77, "offline", "socket-a");
+    context.mock.timers.tick(1500);
+    await markSocketPresence(io, roomCode, "user-77", 77, "online", "socket-b");
+    context.mock.timers.tick(1500);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    assert.equal(updates.length, presenceUpdatesBeforeDisconnect);
+    assert.equal(
+      updates[updates.length - 1]?.players[0]?.connected,
+      true,
+    );
+
+    await markSocketPresence(io, roomCode, "user-77", 77, "offline", "socket-b");
+    context.mock.timers.tick(2500);
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    assert.equal(
+      updates[updates.length - 1]?.players[0]?.presence,
+      "offline",
+    );
+    assert.equal(
+      updates[updates.length - 1]?.players[0]?.connected,
+      false,
+    );
+  } finally {
+    context.mock.timers.reset();
+    restoreRoomModel();
+  }
 });
 
 test("migrates to the earliest connected player without dropping admins", () => {
@@ -139,6 +252,7 @@ test("migrates to the earliest connected player without dropping admins", () => 
 });
 
 test("registerRoomSocketHandlers handles duplicate room joins without crashing", async () => {
+  const restorePresenceRoomModel = stubPresenceRoomModel("player-id", 2);
   const originalFindByCode = roomRepository.findByCode;
   const originalFindOne = (
     UserModel as unknown as { findOne: (query: unknown) => Promise<unknown> }
@@ -199,6 +313,7 @@ test("registerRoomSocketHandlers handles duplicate room joins without crashing",
     UserModel as unknown as { findOne: (query: unknown) => Promise<unknown> }
   ).findOne = originalFindOne;
   UserModel.find = originalFind;
+  restorePresenceRoomModel();
 });
 
 test("game mutations reject stale versions with a masked current snapshot", async () => {

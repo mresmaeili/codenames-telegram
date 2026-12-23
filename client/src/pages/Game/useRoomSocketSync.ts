@@ -9,7 +9,11 @@ interface UseRoomSocketSyncOptions {
   onRoomReset: () => void;
   onPresence?: (payload: {
     roomCode?: unknown;
-    players?: Array<{ telegramId: number; presence: "online" | "offline" }>;
+    players?: Array<{
+      telegramId: number;
+      presence: "online" | "offline";
+      connected: boolean;
+    }>;
   }) => void;
 }
 
@@ -43,7 +47,11 @@ export function useRoomSocketSync({
     };
     const handlePresence = (payload: {
       roomCode?: unknown;
-      players?: Array<{ telegramId: number; presence: "online" | "offline" }>;
+      players?: Array<{
+        telegramId: number;
+        presence: "online" | "offline";
+        connected: boolean;
+      }>;
     }) => callbacks.current.onPresence?.(payload);
 
     socket.on("room:updated", handleRoomUpdated);

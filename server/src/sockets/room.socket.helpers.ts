@@ -16,18 +16,23 @@ export function playerSocketRoom(roomCode: string, telegramId: number): string {
   return `${roomCode}:player:${telegramId}`;
 }
 
-const roomPresence = new Map<string, Map<number, "online" | "offline">>();
-const activeSocketIds = new Map<string, Map<number, Set<string>>>();
+const DISCONNECT_GRACE_MS = 2500;
+const roomPresence = new Map<
+  string,
+  Map<string, { telegramId: number; presence: "online" | "offline" }>
+>();
+const activeSocketIds = new Map<string, Map<string, Set<string>>>();
+const disconnectGraceTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const hostMigrationTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
 export function getActiveSocketCount(
   roomCode: string,
-  telegramId: number,
+  userId: string,
 ): number {
   return (
     activeSocketIds
       .get(roomCode.toUpperCase())
-      ?.get(telegramId)?.size ?? 0
+      ?.get(userId)?.size ?? 0
   );
 }
 
@@ -58,46 +63,139 @@ export function migrateHostOwnership(
   };
 }
 
-export function markSocketPresence(
+export async function markSocketPresence(
   io: SocketIOServer,
   roomCode: string,
+  userId: string,
   telegramId: number,
   presence: "online" | "offline",
   socketId?: string,
-): void {
+): Promise<void> {
   const normalizedRoomCode = roomCode.toUpperCase();
   const players = roomPresence.get(normalizedRoomCode) ?? new Map();
   const socketsByPlayer =
-    activeSocketIds.get(normalizedRoomCode) ?? new Map<number, Set<string>>();
-  const sockets = socketsByPlayer.get(telegramId) ?? new Set<string>();
-  const migrationKey = `${normalizedRoomCode}:${telegramId}`;
+    activeSocketIds.get(normalizedRoomCode) ?? new Map<string, Set<string>>();
+  const sockets = socketsByPlayer.get(userId) ?? new Set<string>();
+  const timerKey = `${normalizedRoomCode}:${userId}`;
   if (presence === "online") {
     if (socketId) sockets.add(socketId);
-    players.set(telegramId, "online");
-    const timer = hostMigrationTimers.get(migrationKey);
+    const hadPresence = players.has(userId);
+    const wasOffline = players.get(userId)?.presence === "offline";
+    players.set(userId, { telegramId, presence: "online" });
+    socketsByPlayer.set(userId, sockets);
+    activeSocketIds.set(normalizedRoomCode, socketsByPlayer);
+    roomPresence.set(normalizedRoomCode, players);
+    const graceTimer = disconnectGraceTimers.get(timerKey);
+    if (graceTimer) clearTimeout(graceTimer);
+    disconnectGraceTimers.delete(timerKey);
+    const timer = hostMigrationTimers.get(timerKey);
     if (timer) clearTimeout(timer);
-    hostMigrationTimers.delete(migrationKey);
+    hostMigrationTimers.delete(timerKey);
+    const playerExists = await setPlayerConnected(
+      normalizedRoomCode,
+      userId,
+      true,
+    );
+    if (playerExists && (wasOffline || !hadPresence)) {
+      await emitPresenceSnapshot(io, normalizedRoomCode);
+    }
   } else {
     if (socketId) sockets.delete(socketId);
-    const stillConnected = sockets.size > 0;
-    players.set(telegramId, stillConnected ? "online" : "offline");
-    if (!stillConnected) scheduleHostMigration(io, normalizedRoomCode, telegramId, migrationKey);
+    if (sockets.size === 0) {
+      if (!disconnectGraceTimers.has(timerKey)) {
+        const timer = setTimeout(() => {
+          disconnectGraceTimers.delete(timerKey);
+          void markPlayerOfflineAfterGrace(
+            io,
+            normalizedRoomCode,
+            userId,
+            telegramId,
+          ).catch((error: unknown) => {
+            console.error("Unable to update room player presence.", error);
+          });
+        }, DISCONNECT_GRACE_MS);
+        disconnectGraceTimers.set(timerKey, timer);
+        scheduleHostMigration(
+          io,
+          normalizedRoomCode,
+          userId,
+          telegramId,
+          timerKey,
+        );
+      }
+    } else {
+      players.set(userId, { telegramId, presence: "online" });
+    }
   }
-  socketsByPlayer.set(telegramId, sockets);
+  socketsByPlayer.set(userId, sockets);
   activeSocketIds.set(normalizedRoomCode, socketsByPlayer);
   roomPresence.set(normalizedRoomCode, players);
-  io.to(normalizedRoomCode).emit("room:presence", {
-    roomCode: normalizedRoomCode,
-    players: Array.from(players, ([playerTelegramId, status]) => ({
-      telegramId: playerTelegramId,
-      presence: status,
-    })),
+}
+
+async function setPlayerConnected(
+  roomCode: string,
+  userId: string,
+  connected: boolean,
+): Promise<boolean> {
+  const result = await RoomModel.updateOne(
+    { roomCode, "players.userId": userId },
+    { $set: { "players.$.connected": connected } },
+  ).exec();
+  return result.matchedCount > 0;
+}
+
+async function emitPresenceSnapshot(
+  io: SocketIOServer,
+  roomCode: string,
+): Promise<void> {
+  const room = await RoomModel.findOne({ roomCode }).select("players").exec();
+  if (!room) return;
+
+  const players = roomPresence.get(roomCode) ?? new Map();
+  const snapshot = room.players.map((player) => {
+    const cached = players.get(player.userId);
+    const connected = cached
+      ? cached.presence === "online"
+      : player.connected === true;
+    return {
+      telegramId: player.telegramId,
+      presence: connected ? "online" : "offline",
+      connected,
+    };
   });
+  io.to(roomCode).emit("room:presence", { roomCode, players: snapshot });
+}
+
+async function markPlayerOfflineAfterGrace(
+  io: SocketIOServer,
+  roomCode: string,
+  userId: string,
+  telegramId: number,
+): Promise<void> {
+  if (getActiveSocketCount(roomCode, userId) > 0) return;
+
+  const players = roomPresence.get(roomCode) ?? new Map();
+  players.set(userId, { telegramId, presence: "offline" });
+  roomPresence.set(roomCode, players);
+
+  const playerExists = await setPlayerConnected(roomCode, userId, false);
+  if (!playerExists) {
+    players.delete(userId);
+    return;
+  }
+  if (getActiveSocketCount(roomCode, userId) > 0) {
+    players.set(userId, { telegramId, presence: "online" });
+    await setPlayerConnected(roomCode, userId, true);
+    return;
+  }
+
+  await emitPresenceSnapshot(io, roomCode);
 }
 
 function scheduleHostMigration(
   io: SocketIOServer,
   roomCode: string,
+  disconnectedUserId: string,
   disconnectedTelegramId: number,
   timerKey: string,
 ): void {
@@ -112,15 +210,15 @@ function scheduleHostMigration(
       if (
         !room ||
         room.ownerId !== disconnectedTelegramId ||
-        (onlineSockets?.get(disconnectedTelegramId)?.size ?? 0) > 0
+        (onlineSockets?.get(disconnectedUserId)?.size ?? 0) > 0
       ) {
         return;
       }
 
       const activeTelegramIds = new Set(
-        Array.from(onlineSockets ?? [])
-          .filter(([, sockets]) => sockets.size > 0)
-          .map(([telegramId]) => telegramId),
+        room.players
+          .filter((player) => (onlineSockets?.get(player.userId)?.size ?? 0) > 0)
+          .map((player) => player.telegramId),
       );
       const successor = chooseHostSuccessor(room.players, activeTelegramIds);
       if (!successor) return;

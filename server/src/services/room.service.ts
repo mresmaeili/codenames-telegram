@@ -458,6 +458,7 @@ async function serializeRoom(room: RoomDocument): Promise<CreateRoomResult> {
       team: p.team,
       role: p.role,
       joinedAt: p.joinedAt,
+      connected: p.connected ?? false,
       photoUrl: mapped.photoUrl,
       ghibliAvatarUrl: mapped.ghibliAvatarUrl,
     };

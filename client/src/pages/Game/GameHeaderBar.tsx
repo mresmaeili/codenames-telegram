@@ -1,13 +1,13 @@
 import { useState } from "react";
 import { Icon } from "@/components/Icon";
+import { PresenceDot, type PresenceDotStatus } from "@/components/PresenceDot";
 import { isSoundEnabled, setSoundEnabled } from "@/lib/sound";
-import type { SocketConnectionState } from "@/state/appReducer";
 
 interface GameHeaderBarProps {
   playerCount: number;
   roomCode: string;
   refreshingGame: boolean;
-  connectionState: SocketConnectionState;
+  localPresenceStatus: PresenceDotStatus;
   onShowPlayers: () => void;
   onCopyRoomCode: () => void;
   onLeave: () => void;
@@ -20,7 +20,7 @@ export function GameHeaderBar({
   playerCount,
   roomCode,
   refreshingGame,
-  connectionState,
+  localPresenceStatus,
   onShowPlayers,
   onCopyRoomCode,
   onLeave,
@@ -53,8 +53,14 @@ export function GameHeaderBar({
           aria-label={`Show ${playerCount} players`}
           title="Show players"
         >
-          <span aria-hidden="true" className="text-lg">
-            👥
+          <span className="relative inline-flex">
+            <span aria-hidden="true" className="text-lg">
+              👥
+            </span>
+            <PresenceDot
+              status={localPresenceStatus}
+              className="border-[#1f5fae]"
+            />
           </span>
           <span className="min-w-[1.25rem] text-center tabular-nums">
             {playerCount}
@@ -62,44 +68,6 @@ export function GameHeaderBar({
         </button>
       </div>
       <div className="flex w-[min(13.625rem,calc(100vw-7rem))] shrink-0 items-center justify-end gap-1">
-        <span
-          className={`inline-flex h-6 w-[5.5rem] min-w-[5.5rem] max-w-[5.5rem] shrink-0 items-center justify-center gap-1.5 overflow-hidden rounded-full px-2.5 py-1 text-[10px] font-bold ${
-            connectionState === "connected" || connectionState === "resumed"
-              ? "bg-emerald-500/20 text-emerald-100"
-              : "bg-amber-500/20 text-amber-100"
-          }`}
-          role="status"
-          aria-live="polite"
-        >
-          <span
-            aria-hidden="true"
-            className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-              connectionState === "connected" || connectionState === "resumed"
-                ? "bg-emerald-300"
-                : "bg-amber-300"
-            }`}
-          />
-          <span className="relative block h-[1.1em] w-[3.4rem] shrink-0">
-            {(
-              [
-                ["connecting", "Connecting"],
-                ["reconnecting", "Reconnecting"],
-                ["resumed", "Resumed"],
-                ["connected", "Live"],
-              ] as const
-            ).map(([state, label]) => (
-              <span
-                key={state}
-                aria-hidden={connectionState !== state}
-                className={`absolute inset-0 block truncate text-center leading-none ${
-                  connectionState === state ? "opacity-100" : "opacity-0"
-                }`}
-              >
-                {label}
-              </span>
-            ))}
-          </span>
-        </span>
         <button
           type="button"
           onClick={onRefresh}

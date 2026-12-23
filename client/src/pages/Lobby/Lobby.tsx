@@ -14,7 +14,11 @@ import { createRoomMutationMetadata } from "@/socket/mutationMetadata";
 import { avatarUrlForPlayer } from "@/lib/avatar";
 import { playActionSound } from "@/lib/sound";
 import { PlayerAdminBadge } from "@/components/PlayerAdminBadge";
-import { PlayerPresenceDot } from "@/components/PlayerPresenceDot";
+import {
+  getPlayerPresenceStatus,
+  PresenceDot,
+} from "@/components/PresenceDot";
+import { useLocalPresenceStatus } from "@/hooks/useLocalPresenceStatus";
 import { isDevModeEnabled } from "@/lib/dev";
 import { useToast } from "@/context/ToastContext";
 import { useAppState } from "@/state/AppStateContext";
@@ -144,6 +148,9 @@ export function LobbyPage({ roomCode, onLeave, onGameStart }: LobbyPageProps) {
     useHeaderPopup();
   const toast = useToast();
   const { state: appState, dispatch } = useAppState();
+  const localPresenceStatus = useLocalPresenceStatus(
+    appState.socket.connectionState,
+  );
   const {
     starting,
     hostActionPending,
@@ -271,7 +278,6 @@ export function LobbyPage({ roomCode, onLeave, onGameStart }: LobbyPageProps) {
       ownerTelegramId: user.telegramId,
       ...createRoomMutationMetadata(room),
     });
-    toast.info("Starting room...");
   }
 
   function handleResetTeams() {
@@ -291,7 +297,6 @@ export function LobbyPage({ roomCode, onLeave, onGameStart }: LobbyPageProps) {
       ownerTelegramId: user.telegramId,
       ...createRoomMutationMetadata(room),
     });
-    toast.success("Reset teams sent to the room.");
   }
 
   function handleRandomizeTeams() {
@@ -311,7 +316,6 @@ export function LobbyPage({ roomCode, onLeave, onGameStart }: LobbyPageProps) {
       ownerTelegramId: user.telegramId,
       ...createRoomMutationMetadata(room),
     });
-    toast.success("Randomize teams sent to the room.");
   }
 
   function handleToggleAdmin(targetTelegramId: number, isAdmin: boolean) {
@@ -329,7 +333,6 @@ export function LobbyPage({ roomCode, onLeave, onGameStart }: LobbyPageProps) {
       ...createRoomMutationMetadata(room),
     });
     closePopup();
-    toast.info(isAdmin ? "Admin access granted." : "Admin access removed.");
   }
 
   function handleAssignPlayer(
@@ -367,7 +370,6 @@ export function LobbyPage({ roomCode, onLeave, onGameStart }: LobbyPageProps) {
       ...createRoomMutationMetadata(room),
     });
     closePopup();
-    toast.info("Removing spectator...");
   }
 
   function handlePlayerClick(player: Room["players"][number]) {
@@ -452,7 +454,6 @@ export function LobbyPage({ roomCode, onLeave, onGameStart }: LobbyPageProps) {
       roomCode: room.roomCode,
       ...createRoomMutationMetadata(room),
     });
-    toast.info("Adding bot to the room...");
   }
 
   function handleOpenSettingsPopup(action: HostControlAction) {
@@ -526,7 +527,6 @@ export function LobbyPage({ roomCode, onLeave, onGameStart }: LobbyPageProps) {
         }
         setSettingsForm(settingsDraft);
         handleCloseSettingsPopup(settingsDraft);
-        toast.success("Game settings saved.");
       },
     );
   }, [
@@ -939,13 +939,11 @@ export function LobbyPage({ roomCode, onLeave, onGameStart }: LobbyPageProps) {
       currentAssignment.team === nextAssignment.team &&
       currentAssignment.role === nextAssignment.role
     ) {
-      toast.info("You are already on this team.");
       return;
     }
 
     applyOptimisticRoom(user.telegramId, nextTeam, nextRole);
     dispatch(setLobbyPendingAssignment(nextAssignment));
-    toast.info("Joining team...");
 
     updateSession({
       roomCode: room.roomCode,
@@ -1011,7 +1009,6 @@ export function LobbyPage({ roomCode, onLeave, onGameStart }: LobbyPageProps) {
           return;
         }
         await refreshLobby(false);
-        toast.success("You joined the spectators.");
       },
     );
   }
@@ -1055,7 +1052,6 @@ export function LobbyPage({ roomCode, onLeave, onGameStart }: LobbyPageProps) {
 
     try {
       await navigator.clipboard.writeText(room.roomCode);
-      toast.success(`Room code ${room.roomCode} copied to clipboard.`);
     } catch {
       toast.error("Unable to copy the room code.");
     }
@@ -1068,7 +1064,6 @@ export function LobbyPage({ roomCode, onLeave, onGameStart }: LobbyPageProps) {
 
     try {
       await navigator.clipboard.writeText(inviteUrl);
-      toast.success("Room invite copied to clipboard.");
     } catch {
       toast.error("Unable to copy the invite URL.");
     }
@@ -1148,53 +1143,61 @@ export function LobbyPage({ roomCode, onLeave, onGameStart }: LobbyPageProps) {
                           </div>
                         </div>
                         <div className="lobby-spectator-list flex min-h-10 items-center justify-center gap-2 overflow-x-auto py-1">
-                          {displaySpectatorPlayers.map((p) => (
-                          <div
-                            key={p.userId}
-                            className="relative flex flex-col items-center gap-0.5 rounded-full bg-white/5 px-1.5 py-0.5"
-                          >
-                            <button
-                              type="button"
-                              onClick={() => handlePlayerClick(p)}
-                              disabled={!isOwner}
-                              className="flex min-h-0 flex-col items-center gap-0.5 py-0"
-                            >
-                              <span className="relative">
-                                <img
-                                  src={avatarUrlForPlayer(p)}
-                                  alt={p.displayName}
-                                  className="h-7 w-7 rounded-full object-cover"
-                                />
-                                <PlayerPresenceDot
-                                  player={p}
-                                  className="border-white"
-                                />
-                                <PlayerAdminBadge
-                                  isAdmin={room.ownerIds.includes(p.telegramId)}
-                                />
-                              </span>
-                              <span className="whitespace-nowrap text-xs font-semibold text-white">
-                                {p.displayName}
-                              </span>
-                            </button>
-                            {isOwner &&
-                            p.presence === "offline" &&
-                            p.telegramId !== room.ownerId ? (
-                              <button
-                                type="button"
-                                aria-label={`Remove ${p.displayName}`}
-                                title="Remove offline spectator"
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  handleKickPlayer(p.telegramId);
-                                }}
-                                className="absolute -right-1 -top-1 flex h-5 w-5 items-center justify-center rounded-full bg-[#ff554b] text-white"
+                          {displaySpectatorPlayers.map((p) => {
+                            const presenceStatus =
+                              p.telegramId === user?.telegramId
+                                ? localPresenceStatus
+                                : getPlayerPresenceStatus(p);
+                            return (
+                              <div
+                                key={p.userId}
+                                className="relative flex flex-col items-center gap-0.5 rounded-full bg-white/5 px-1.5 py-0.5"
                               >
-                                <Icon name="close" size={12} />
-                              </button>
-                            ) : null}
-                          </div>
-                          ))}
+                                <button
+                                  type="button"
+                                  onClick={() => handlePlayerClick(p)}
+                                  disabled={!isOwner}
+                                  className="flex min-h-0 flex-col items-center gap-0.5 py-0"
+                                >
+                                  <span className="relative">
+                                    <img
+                                      src={avatarUrlForPlayer(p)}
+                                      alt={p.displayName}
+                                      className={`h-7 w-7 rounded-full object-cover ${presenceStatus === "offline" ? "opacity-60" : ""}`}
+                                    />
+                                    <PresenceDot
+                                      status={presenceStatus}
+                                      className="border-white"
+                                    />
+                                    <PlayerAdminBadge
+                                      isAdmin={room.ownerIds.includes(
+                                        p.telegramId,
+                                      )}
+                                    />
+                                  </span>
+                                  <span className="whitespace-nowrap text-xs font-semibold text-white">
+                                    {p.displayName}
+                                  </span>
+                                </button>
+                                {isOwner &&
+                                presenceStatus === "offline" &&
+                                p.telegramId !== room.ownerId ? (
+                                  <button
+                                    type="button"
+                                    aria-label={`Remove ${p.displayName}`}
+                                    title="Remove offline spectator"
+                                    onClick={(event) => {
+                                      event.stopPropagation();
+                                      handleKickPlayer(p.telegramId);
+                                    }}
+                                    className="absolute -right-1 -top-1 flex h-5 w-5 items-center justify-center rounded-full bg-[#ff554b] text-white"
+                                  >
+                                    <Icon name="close" size={12} />
+                                  </button>
+                                ) : null}
+                              </div>
+                            );
+                          })}
                         </div>
                       </>
                     )}
@@ -1225,6 +1228,8 @@ export function LobbyPage({ roomCode, onLeave, onGameStart }: LobbyPageProps) {
                     activeTeam={currentPlayer?.team}
                     activeRole={currentPlayer?.role}
                     theme={room.settings.theme}
+                    localTelegramId={user?.telegramId}
+                    localPresenceStatus={localPresenceStatus}
                   />
                 </div>
               </div>

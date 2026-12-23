@@ -217,7 +217,6 @@ export function HomePage() {
     }
 
     function handleConnect() {
-      toast.info("Reconnected.");
       if (roomCode && user) {
         socket.emit("room:join", {
           roomCode,
@@ -226,12 +225,6 @@ export function HomePage() {
           avatarId: user.avatarId ?? undefined,
         });
       }
-    }
-
-    function handleDisconnect(reason: string) {
-      toast.error(
-        `Disconnected from the server. Attempting to reconnect... (${reason})`,
-      );
     }
 
     function handleRoomUpdated(room: RoomResponse) {
@@ -245,7 +238,6 @@ export function HomePage() {
     }
 
     socket.on("connect", handleConnect);
-    socket.on("disconnect", handleDisconnect);
     socket.on("room:updated", handleRoomUpdated);
 
     // If socket is already connected, ensure we join the room immediately
@@ -260,10 +252,9 @@ export function HomePage() {
 
     return () => {
       socket.off("connect", handleConnect);
-      socket.off("disconnect", handleDisconnect);
       socket.off("room:updated", handleRoomUpdated);
     };
-  }, [socket, roomCode, user, toast]);
+  }, [socket, roomCode, user]);
 
   useEffect(() => {
     async function tryAutoJoinRoom() {
