@@ -9,12 +9,21 @@ export type GameCompletionReason =
   | "all-blue-cards-revealed"
   | "assassin-revealed";
 
+export type GameSoundCue =
+  | { key: "red_win" | "blue_win" }
+  | { key: "assassin"; team: Turn }
+  | {
+      key: "correct_guess" | "opponent_card" | "neutral_card";
+      team: Turn;
+    };
+
 export interface GameEffect {
   seq: number;
   type: "clue_given" | "card_revealed" | "turn_switched" | "game_finished";
   team?: Turn;
   cardColor?: CardColor;
   reason?: string;
+  soundCue?: GameSoundCue;
 }
 
 export interface Card {

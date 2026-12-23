@@ -32,7 +32,7 @@ import {
 } from "@/state/appActions";
 import { getSocketClient } from "@/socket/client";
 import { createRoomMutationMetadata } from "@/socket/mutationMetadata";
-import { playActionSound, playMemeScenarioSound } from "@/lib/sound";
+import { playActionSound, playRevealSoundCue } from "@/lib/sound";
 import { hintSpeakerAsset } from "@/lib/hintSpeakerAssets";
 import {
   avatarUrlForPlayer,
@@ -594,6 +594,13 @@ export function GamePage({
     const effect = game.lastEffect;
     if (!effect || effect.seq !== seq) return;
 
+    if (
+      (effect.type === "card_revealed" || effect.type === "game_finished") &&
+      effect.soundCue
+    ) {
+      playRevealSoundCue(effect.soundCue, game.theme);
+    }
+
     if (effect.type === "clue_given") {
       const hint = game.hintHistory[game.hintHistory.length - 1];
       if (hint) {
@@ -607,14 +614,7 @@ export function GamePage({
       const round = game.rounds?.[game.rounds.length - 1];
       const guess = round?.guesses[round.guesses.length - 1];
       if (!round || !guess) return;
-      if (game.theme === "meme" && guess.correct) {
-        playMemeScenarioSound("correct-guess", game.theme, round.team);
-        return;
-      }
-      if (guess.correct) {
-        playActionSound("reveal", game.theme);
-        return;
-      }
+      if (guess.correct) return;
       if (guess.playerId !== roomViewer?.userId) return;
 
       const cardColor =
@@ -630,7 +630,6 @@ export function GamePage({
             : "gray",
       );
       setWrongCardIndex(guess.cardIndex);
-      if (game.theme !== "meme") playActionSound("lose", game.theme);
       if (wrongGuessTimeoutRef.current !== null) {
         window.clearTimeout(wrongGuessTimeoutRef.current);
       }
@@ -648,14 +647,7 @@ export function GamePage({
     }
 
     if (effect.type === "game_finished") {
-      if (game.theme === "meme" && game.winningTeam) {
-        playMemeScenarioSound("win", game.theme, game.winningTeam);
-      } else {
-        playActionSound(
-          roomViewer?.team === game.winningTeam ? "win" : "lose",
-          game.theme,
-        );
-      }
+      return;
     }
   }
 
@@ -711,31 +703,6 @@ export function GamePage({
     ({ cardId, playerId, selected }) => {
       const cardIndex = Number.parseInt(cardId, 10);
       if (!Number.isInteger(cardIndex)) return;
-      const selectedCard = state.game?.board[cardIndex];
-      if (selected && selectedCard && state.game?.theme === "meme") {
-        if (selectedCard.color === "neutral") {
-          playMemeScenarioSound(
-            "neutral-card-selection",
-            state.game.theme,
-            state.game.currentTurn,
-          );
-        } else if (selectedCard.color === "assassin") {
-          playMemeScenarioSound(
-            "assassin-card-selection",
-            state.game.theme,
-            state.game.currentTurn,
-          );
-        } else if (
-          (selectedCard.color === "red" || selectedCard.color === "blue") &&
-          selectedCard.color !== state.game.currentTurn
-        ) {
-          playMemeScenarioSound(
-            "opponent-card-selection",
-            state.game.theme,
-            state.game.currentTurn,
-          );
-        }
-      }
       setState((current) => ({
         ...current,
         game: current.game

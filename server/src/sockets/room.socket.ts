@@ -549,7 +549,18 @@ export function registerRoomSocketHandlers(
 
   socket.on(
     "room:updateSettings",
-    async (payload: UpdateRoomSettingsSocketPayload) => {
+    async (
+      payload: UpdateRoomSettingsSocketPayload,
+      acknowledge?: (response?: { error?: string }) => void,
+    ) => {
+      const reportError = (message: string) => {
+        if (acknowledge) {
+          acknowledge({ error: message });
+        } else {
+          socket.emit("room:error", { message });
+        }
+      };
+
       try {
         if (
           typeof payload.roomCode !== "string" ||
@@ -557,9 +568,7 @@ export function registerRoomSocketHandlers(
           typeof payload.settings !== "object" ||
           payload.settings === null
         ) {
-          socket.emit("room:error", {
-            message: "Invalid room settings payload.",
-          });
+          reportError("Invalid room settings payload.");
           return;
         }
 
@@ -597,9 +606,7 @@ export function registerRoomSocketHandlers(
                 (word): word is string => typeof word === "string",
               )))
         ) {
-          socket.emit("room:error", {
-            message: "Invalid room settings payload.",
-          });
+          reportError("Invalid room settings payload.");
           return;
         }
 
@@ -639,12 +646,13 @@ export function registerRoomSocketHandlers(
           ),
         );
         io.to(room.roomCode).emit("room:updated", room);
+        acknowledge?.({});
       } catch (error) {
         const message =
           error instanceof Error
             ? error.message
             : "Room settings update failed.";
-        socket.emit("room:error", { message });
+        reportError(message);
       }
     },
   );
@@ -972,7 +980,9 @@ function installRoomMutationQueue(socket: Socket): void {
             snapshot: (error as { snapshot?: unknown }).snapshot,
           };
           acknowledge?.(response);
-          socket.emit("room:error", response);
+          if (event !== "room:updateSettings" || !acknowledge) {
+            socket.emit("room:error", response);
+          }
         });
       }) as never,
     );

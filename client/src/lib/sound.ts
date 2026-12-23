@@ -1,4 +1,5 @@
 import type { GameTheme } from "@/../shared/src/types/theme";
+import type { GameSoundCue, Turn } from "@/../shared/src/types/game";
 import memeBlueCorrectGuess from "@/assets/themes/meme/blue/audio/meme-blue-correct-guess.mp3";
 import memeBlueNeutralSelection from "@/assets/themes/meme/blue/audio/meme-blue-neutral-card-selection.mp3";
 import memeBlueAssassinSelection from "@/assets/themes/meme/blue/audio/meme-blue-assassin-card-selection.mp3";
@@ -13,6 +14,8 @@ import memeRedWin from "@/assets/themes/meme/red/audio/meme-red-win.mp3";
 const SOUND_ENABLED_KEY = "codenames.soundEnabled";
 
 let audioContext: AudioContext | null = null;
+let audioPlayer: HTMLAudioElement | null = null;
+const activeOscillators = new Set<OscillatorNode>();
 
 export function isSoundEnabled(): boolean {
   try {
@@ -28,6 +31,7 @@ export function setSoundEnabled(enabled: boolean): void {
   } catch {
     // ignored in restricted browser contexts
   }
+  if (!enabled) stopCurrentAudio();
 }
 
 function getAudioContext(): AudioContext | null {
@@ -58,17 +62,14 @@ export type GameplaySound =
 
 type SoundTheme = GameTheme;
 
-export type MemeScenarioSound =
+type MemeScenarioSound =
   | "correct-guess"
   | "neutral-card-selection"
   | "assassin-card-selection"
   | "opponent-card-selection"
   | "win";
 
-const MEME_SCENARIO_AUDIO: Record<
-  "blue" | "red",
-  Partial<Record<MemeScenarioSound, string>>
-> = {
+const MEME_SCENARIO_AUDIO: Record<Turn, Record<MemeScenarioSound, string>> = {
   blue: {
     "correct-guess": memeBlueCorrectGuess,
     "neutral-card-selection": memeBlueNeutralSelection,
@@ -85,30 +86,24 @@ const MEME_SCENARIO_AUDIO: Record<
   },
 };
 
-const memeScenarioAudioPlayers = new Map<string, HTMLAudioElement>();
-
-export function playMemeScenarioSound(
-  kind: MemeScenarioSound,
-  theme: SoundTheme = "classic",
-  team: "blue" | "red" = "blue",
-): void {
-  if (!isSoundEnabled() || theme !== "meme" || typeof window === "undefined") {
-    return;
+function stopCurrentAudio(): void {
+  if (audioPlayer) {
+    audioPlayer.pause();
+    audioPlayer.currentTime = 0;
   }
-
-  const source = MEME_SCENARIO_AUDIO[team][kind];
-  if (!source) return;
-
-  const playerKey = `${team}:${kind}`;
-  let player = memeScenarioAudioPlayers.get(playerKey);
-  if (!player) {
-    player = new Audio(source);
-    player.preload = "auto";
-    memeScenarioAudioPlayers.set(playerKey, player);
+  for (const oscillator of activeOscillators) {
+    oscillator.stop();
+    oscillator.disconnect();
   }
+  activeOscillators.clear();
+}
 
-  player.currentTime = 0;
-  void player.play().catch(() => undefined);
+function getAudioPlayer(): HTMLAudioElement {
+  if (!audioPlayer) {
+    audioPlayer = new Audio();
+    audioPlayer.preload = "auto";
+  }
+  return audioPlayer;
 }
 
 const CLASSIC_SOUND_SEQUENCES: Record<
@@ -226,12 +221,7 @@ const PERSIAN_SOUND_SEQUENCES: Record<
   ],
 };
 
-export function playActionSound(
-  kind: GameplaySound,
-  theme: SoundTheme = "classic",
-): void {
-  if (!isSoundEnabled()) return;
-
+function playSoundSequence(kind: GameplaySound, theme: SoundTheme): void {
   const context = getAudioContext();
   if (!context) return;
 
@@ -257,25 +247,68 @@ export function playActionSound(
     gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
     oscillator.connect(gain);
     gain.connect(context.destination);
+    oscillator.onended = () => {
+      activeOscillators.delete(oscillator);
+      oscillator.disconnect();
+      gain.disconnect();
+    };
+    activeOscillators.add(oscillator);
     oscillator.start(start);
     oscillator.stop(start + duration + 0.02);
     offset += duration + 0.018;
   }
 }
 
-export function speakRevealedWord(word: string, theme: SoundTheme = "classic") {
-  if (!isSoundEnabled() || typeof window === "undefined" || !word.trim()) {
+export function playActionSound(
+  kind: GameplaySound,
+  theme: SoundTheme = "classic",
+): void {
+  stopCurrentAudio();
+  if (!isSoundEnabled()) return;
+  playSoundSequence(kind, theme);
+}
+
+function memeAudioForCue(cue: GameSoundCue): string {
+  const team: Turn =
+    "team" in cue
+      ? cue.team
+      : cue.key === "red_win"
+        ? "red"
+        : "blue";
+  const sound: MemeScenarioSound =
+    cue.key === "correct_guess"
+      ? "correct-guess"
+      : cue.key === "opponent_card"
+        ? "opponent-card-selection"
+        : cue.key === "neutral_card"
+          ? "neutral-card-selection"
+          : cue.key === "assassin"
+            ? "assassin-card-selection"
+            : "win";
+  return MEME_SCENARIO_AUDIO[team][sound];
+}
+
+function gameplaySoundForCue(cue: GameSoundCue): GameplaySound {
+  if (cue.key === "correct_guess") return "reveal";
+  if (cue.key === "neutral_card") return "select";
+  if (cue.key === "opponent_card" || cue.key === "assassin") return "lose";
+  return "win";
+}
+
+export function playRevealSoundCue(
+  cue: GameSoundCue,
+  theme: SoundTheme = "classic",
+): void {
+  stopCurrentAudio();
+  if (!isSoundEnabled() || typeof window === "undefined") return;
+
+  if (theme === "meme") {
+    const player = getAudioPlayer();
+    player.src = memeAudioForCue(cue);
+    player.currentTime = 0;
+    void player.play().catch(() => undefined);
     return;
   }
 
-  const speech = window.speechSynthesis;
-  if (!speech) return;
-
-  speech.cancel();
-  const utterance = new SpeechSynthesisUtterance(word);
-  utterance.lang = theme === "persian" ? "fa-IR" : "en-US";
-  utterance.rate = 0.82;
-  utterance.pitch = 0.92;
-  utterance.volume = 0.85;
-  speech.speak(utterance);
+  playSoundSequence(gameplaySoundForCue(cue), theme);
 }

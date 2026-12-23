@@ -9,6 +9,7 @@ import { applyGameCompletion } from "./win-condition.service.js";
 import { applyTurnOutcome } from "./turn.service.js";
 import { getRemainingCardCounts } from "./game.service.js";
 import { calculateTurnEndsAt } from "../../../shared/src/utils/game-timer.js";
+import { createCardRevealEffect } from "../../../shared/src/utils/game-sound.js";
 
 export interface SubmitHintCommand {
   gameId: string;
@@ -480,20 +481,17 @@ export async function revealCard(
     command.gameId,
     {
       eventSeq: (game.eventSeq ?? 0) + 1,
-      lastEffect: completionResult.completed
-        ? {
-            seq: (game.eventSeq ?? 0) + 1,
-            type: "game_finished",
-            team: completionResult.game.winningTeam ?? undefined,
-            cardColor: selectedCardColor ?? undefined,
-            reason: completionResult.game.completionReason ?? undefined,
-          }
-        : {
-            seq: (game.eventSeq ?? 0) + 1,
-            type: "card_revealed",
-            team: game.currentTurn,
-            cardColor: selectedCardColor ?? undefined,
-          },
+      lastEffect: createCardRevealEffect({
+        seq: (game.eventSeq ?? 0) + 1,
+        actingTeam: game.currentTurn,
+        cardColor: selectedCardColor,
+        winningTeam: completionResult.completed
+          ? completionResult.game.winningTeam
+          : null,
+        completionReason: completionResult.completed
+          ? completionResult.game.completionReason
+          : null,
+      }),
       board: revealedBoard,
       ...getRemainingCardCounts(revealedBoard),
       status: resolvedGame.status,

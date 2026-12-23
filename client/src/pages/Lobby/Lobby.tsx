@@ -28,7 +28,12 @@ import type { HostControlAction } from "@/state/appReducer";
 import { LobbyAssignmentsPanel } from "./LobbyAssignmentsPanel";
 import { LobbyHeaderBar } from "./LobbyHeaderBar";
 import { LobbySettingsPanel } from "./LobbySettingsPanel";
-import type { PlayerRole, Room, Team } from "../../../../shared/src/types/room";
+import type {
+  PlayerRole,
+  Room,
+  RoomSettings,
+  Team,
+} from "../../../../shared/src/types/room";
 import type { GameTheme } from "../../../../shared/src/types/theme";
 
 type AssignmentTeam = Team | null;
@@ -70,23 +75,8 @@ export interface SettingsFormState {
   customWords: string[];
 }
 
-export function LobbyPage({ roomCode, onLeave, onGameStart }: LobbyPageProps) {
-  const { user } = useAuthContext();
-  const { session, updateSession } = useSession();
-  const { room, loading, error, refreshLobby, applyOptimisticRoom } =
-    useLobby({ roomCode });
-  const socket = useMemo(() => getSocketClient(), []);
-  const { registerPopup, openPopup, closePopup } = useHeaderPopup();
-  const toast = useToast();
-  const { state: appState, dispatch } = useAppState();
-  const {
-    starting,
-    hostActionPending,
-    pendingAssignment,
-    settingsPopupAction,
-  } = appState.ui.lobby;
-  const popupOwnerRef = useRef<"settings" | "assignment" | null>(null);
-  const [settingsForm, setSettingsForm] = useState<SettingsFormState>({
+function createDefaultSettingsForm(): SettingsFormState {
+  return {
     theme: "classic",
     maxPlayers: 16,
     allowSpectators: false,
@@ -99,7 +89,72 @@ export function LobbyPage({ roomCode, onLeave, onGameStart }: LobbyPageProps) {
     language: "fa",
     wordPack: "classic",
     customWords: [],
-  });
+  };
+}
+
+function settingsFormFromRoom(settings: RoomSettings): SettingsFormState {
+  return {
+    ...settings,
+    theme: settings.theme ?? "classic",
+    spymasterTimer: settings.spymasterTimer ?? 180,
+    operativeTimer: settings.operativeTimer ?? 120,
+    firstClueBonus: settings.firstClueBonus ?? 120,
+    customWords: uniqueCustomWords(settings.customWords ?? []),
+  };
+}
+
+function uniqueCustomWords(words: string[]): string[] {
+  const uniqueWords = new Map<string, string>();
+  for (const rawWord of words) {
+    const word = rawWord.trim();
+    const key = word.toLowerCase();
+    if (word && !uniqueWords.has(key)) uniqueWords.set(key, word);
+  }
+  return [...uniqueWords.values()];
+}
+
+function areSettingsFormsEqual(
+  left: SettingsFormState,
+  right: SettingsFormState,
+): boolean {
+  return (
+    left.theme === right.theme &&
+    left.maxPlayers === right.maxPlayers &&
+    left.allowSpectators === right.allowSpectators &&
+    left.privateRoom === right.privateRoom &&
+    left.gameMode === right.gameMode &&
+    left.timer === right.timer &&
+    left.spymasterTimer === right.spymasterTimer &&
+    left.operativeTimer === right.operativeTimer &&
+    left.firstClueBonus === right.firstClueBonus &&
+    left.language === right.language &&
+    left.wordPack === right.wordPack &&
+    left.customWords.length === right.customWords.length &&
+    left.customWords.every((word, index) => word === right.customWords[index])
+  );
+}
+
+export function LobbyPage({ roomCode, onLeave, onGameStart }: LobbyPageProps) {
+  const { user } = useAuthContext();
+  const { session, updateSession } = useSession();
+  const { room, loading, error, refreshLobby, applyOptimisticRoom } =
+    useLobby({ roomCode });
+  const socket = useMemo(() => getSocketClient(), []);
+  const { registerPopup, openPopup, closePopup, open: popupOpen } =
+    useHeaderPopup();
+  const toast = useToast();
+  const { state: appState, dispatch } = useAppState();
+  const {
+    starting,
+    hostActionPending,
+    pendingAssignment,
+    settingsPopupAction,
+  } = appState.ui.lobby;
+  const popupOwnerRef = useRef<"settings" | "assignment" | null>(null);
+  const [settingsForm, setSettingsForm] =
+    useState<SettingsFormState>(createDefaultSettingsForm);
+  const [settingsDraft, setSettingsDraft] =
+    useState<SettingsFormState>(createDefaultSettingsForm);
   const previousPlayerCountRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -108,15 +163,15 @@ export function LobbyPage({ roomCode, onLeave, onGameStart }: LobbyPageProps) {
       return;
     }
 
-    setSettingsForm({
-      ...room.settings,
-      theme: room.settings.theme ?? "classic",
-      spymasterTimer: room.settings.spymasterTimer ?? 180,
-      operativeTimer: room.settings.operativeTimer ?? 120,
-      firstClueBonus: room.settings.firstClueBonus ?? 120,
-      customWords: room.settings.customWords ?? [],
-    });
+    setSettingsForm(settingsFormFromRoom(room.settings));
   }, [room]);
+
+  useEffect(() => {
+    if (popupOpen || !settingsPopupAction) return;
+    popupOwnerRef.current = null;
+    dispatch(setLobbySettingsPopup(null));
+    if (room) setSettingsDraft(settingsFormFromRoom(room.settings));
+  }, [dispatch, popupOpen, room, settingsPopupAction]);
 
   useEffect(() => {
     if (!room) return;
@@ -401,16 +456,30 @@ export function LobbyPage({ roomCode, onLeave, onGameStart }: LobbyPageProps) {
   }
 
   function handleOpenSettingsPopup(action: HostControlAction) {
+    if (!room || !isOwner) return;
+    setSettingsDraft(settingsFormFromRoom(room.settings));
     popupOwnerRef.current = "settings";
     dispatch(setLobbySettingsPopup(action));
     openPopup();
   }
 
-  const handleCloseSettingsPopup = useCallback(() => {
-    popupOwnerRef.current = null;
-    dispatch(setLobbySettingsPopup(null));
-    closePopup();
-  }, [closePopup, dispatch]);
+  const handleCloseSettingsPopup = useCallback(
+    (resetDraft?: SettingsFormState) => {
+      popupOwnerRef.current = null;
+      setSettingsDraft(
+        resetDraft ??
+          (room ? settingsFormFromRoom(room.settings) : settingsForm),
+      );
+      dispatch(setLobbySettingsPopup(null));
+      closePopup();
+    },
+    [closePopup, dispatch, room, settingsForm],
+  );
+
+  const isSettingsDirty = !areSettingsFormsEqual(settingsForm, settingsDraft);
+  const hasInvalidCustomWordPack =
+    settingsDraft.wordPack === "custom" &&
+    uniqueCustomWords(settingsDraft.customWords).length < 25;
 
   const handleSettingsSave = useCallback(() => {
     const activeSocket = getSocketClient();
@@ -424,35 +493,61 @@ export function LobbyPage({ roomCode, onLeave, onGameStart }: LobbyPageProps) {
       return;
     }
 
-    dispatch(setLobbyHostActionPending(true));
-    activeSocket.emit("room:updateSettings", {
-      roomCode: room.roomCode,
-      ownerTelegramId: user.telegramId,
-      settings: settingsForm,
-      ...createRoomMutationMetadata(room),
-    });
-    if (settingsPopupAction === "theme") {
-      playActionSound("theme", settingsForm.theme);
+    if (!settingsPopupAction || !isSettingsDirty) return;
+    if (hasInvalidCustomWordPack) {
+      toast.error("Minimum 25 unique words are required for a custom pack.");
+      return;
     }
-    handleCloseSettingsPopup();
-    toast.info("Saving game settings...");
-    window.setTimeout(() => dispatch(setLobbyHostActionPending(false)), 1200);
+
+    dispatch(setLobbyHostActionPending(true));
+    activeSocket.timeout(8000).emit(
+      "room:updateSettings",
+      {
+        roomCode: room.roomCode,
+        ownerTelegramId: user.telegramId,
+        settings: {
+          ...settingsDraft,
+          customWords: uniqueCustomWords(settingsDraft.customWords),
+        },
+        ...createRoomMutationMetadata(room),
+      },
+      (timeoutError, response?: { error?: string; message?: string }) => {
+        dispatch(setLobbyHostActionPending(false));
+        if (timeoutError) {
+          toast.error("Saving game settings timed out. Please try again.");
+          return;
+        }
+        if (response?.error) {
+          toast.error(response.message ?? response.error);
+          return;
+        }
+        if (settingsPopupAction === "theme") {
+          playActionSound("theme", settingsDraft.theme);
+        }
+        setSettingsForm(settingsDraft);
+        handleCloseSettingsPopup(settingsDraft);
+        toast.success("Game settings saved.");
+      },
+    );
   }, [
     handleCloseSettingsPopup,
     dispatch,
+    hasInvalidCustomWordPack,
     isOwner,
+    isSettingsDirty,
     room,
-    settingsForm,
+    setSettingsForm,
+    settingsDraft,
     settingsPopupAction,
-    socket,
     toast,
     user,
   ]);
 
   // Compact custom word editor used inside the word-pack popup.
   function WordPackEditor() {
-    const customWordsText = settingsForm.customWords.join("\n");
-    const uniqueWordCount = settingsForm.customWords.length;
+    const customWordsText = settingsDraft.customWords.join("\n");
+    const uniqueWordCount = uniqueCustomWords(settingsDraft.customWords).length;
+    const isBelowMinimum = uniqueWordCount < 25;
 
     return (
       <div className="space-y-4">
@@ -465,13 +560,13 @@ export function LobbyPage({ roomCode, onLeave, onGameStart }: LobbyPageProps) {
             key={option.value}
             type="button"
             onClick={() =>
-              setSettingsForm((current) => ({
+              setSettingsDraft((current) => ({
                 ...current,
                 wordPack: option.value as SettingsFormState["wordPack"],
               }))
             }
-            className={`w-full rounded-3xl border px-4 py-3 text-left font-semibold ${
-              settingsForm.wordPack === option.value
+            className={`min-h-11 w-full rounded-3xl border px-4 py-3 text-left font-semibold ${
+              settingsDraft.wordPack === option.value
                 ? "border-[#2cc86c] bg-white/10 text-white"
                 : "border-white/10 bg-(--app-background) text-(--app-text)"
             }`}
@@ -479,21 +574,17 @@ export function LobbyPage({ roomCode, onLeave, onGameStart }: LobbyPageProps) {
             {option.label}
           </button>
         ))}
-        {settingsForm.wordPack === "custom" ? (
+        {settingsDraft.wordPack === "custom" ? (
           <div className="rounded-[22px] bg-black p-2">
             <textarea
               value={customWordsText}
               onChange={(event) =>
-                setSettingsForm((current) => ({
+                setSettingsDraft((current) => ({
                   ...current,
-                  customWords: [
-                    ...new Set(
-                      event.target.value
-                        .split(/\r?\n/)
-                        .map((word) => word.trim())
-                        .filter(Boolean),
-                    ),
-                  ],
+                  customWords: event.target.value
+                    .split(/\r?\n/)
+                    .map((word) => word.trim())
+                    .filter(Boolean),
                 }))
               }
               placeholder="Enter a custom word"
@@ -501,12 +592,20 @@ export function LobbyPage({ roomCode, onLeave, onGameStart }: LobbyPageProps) {
               className="w-full resize-y rounded-xl border border-white/30 bg-[#020817] px-3 py-3 font-mono text-base text-white outline-none placeholder:text-white/45 focus:border-white"
               aria-label="Custom words"
             />
-            <div className="mt-2 flex items-center justify-between gap-3 text-xs text-white/65">
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-white/65">
               <span>One word per line | Keep it short and simple</span>
               <strong className="shrink-0 text-sm text-white">
                 Unique words: {uniqueWordCount}
               </strong>
             </div>
+            <p
+              aria-live="polite"
+              className={`min-h-4 text-xs ${
+                isBelowMinimum ? "text-red-300" : "invisible"
+              }`}
+            >
+              Minimum 25 unique words required
+            </p>
           </div>
         ) : null}
       </div>
@@ -528,12 +627,6 @@ export function LobbyPage({ roomCode, onLeave, onGameStart }: LobbyPageProps) {
 
     registerPopup(
       <div className="space-y-4">
-        <div className="flex items-center justify-between">
-          <div className="text-xs uppercase tracking-[0.24em] text-(--app-muted)">
-            {title}
-          </div>
-        </div>
-
         {settingsPopupAction === "theme" ? (
           <div className="grid grid-cols-1 gap-2">
             {[
@@ -557,14 +650,14 @@ export function LobbyPage({ roomCode, onLeave, onGameStart }: LobbyPageProps) {
                 key={option.value}
                 type="button"
                 onClick={() => {
-                  setSettingsForm((current) => ({
+                  setSettingsDraft((current) => ({
                     ...current,
                     theme: option.value,
                   }));
                   playActionSound("theme", option.value);
                 }}
-                className={`rounded-2xl border-2 px-4 py-3 text-left transition ${
-                  settingsForm.theme === option.value
+                className={`min-h-16 rounded-2xl border-2 px-4 py-3 text-left transition ${
+                  settingsDraft.theme === option.value
                     ? "border-[#2cc86c] bg-[#2cc86c]/15 text-white shadow-[inset_0_0_0_1px_rgba(44,200,108,0.3)]"
                     : "border-white/10 bg-(--app-background) text-(--app-text)"
                 }`}
@@ -580,51 +673,64 @@ export function LobbyPage({ roomCode, onLeave, onGameStart }: LobbyPageProps) {
           </div>
         ) : settingsPopupAction === "timer" ? (
           <div className="space-y-4">
-            {settingsForm.timer !== "none" ? (
-              <div className="grid grid-cols-2 gap-3">
-                {[
-                  ["Cluegiver timer", settingsForm.spymasterTimer],
-                  ["Operative timer", settingsForm.operativeTimer],
-                ].map(([label, value]) => (
-                  <div
-                    key={label}
-                    className="rounded-[22px] bg-black px-3 py-3 text-white"
-                  >
-                    <p className="text-sm font-semibold">{label}</p>
+            <div className="grid grid-cols-2 gap-3">
+              {[
+                ["Cluegiver timer", settingsDraft.spymasterTimer, "spymasterTimer"],
+                ["Operative timer", settingsDraft.operativeTimer, "operativeTimer"],
+              ].map(([label, value, field]) => (
+                <div
+                  key={label}
+                  className={`rounded-[22px] bg-black px-3 py-3 text-white ${
+                    settingsDraft.timer === "none" ? "opacity-50" : ""
+                  }`}
+                >
+                  <p className="text-sm font-semibold">{label}</p>
+                  <div className="relative mt-2">
                     <input
                       type="number"
                       min="0"
                       step="30"
                       value={value}
+                      disabled={settingsDraft.timer === "none"}
                       onChange={(event) => {
                         const nextValue = Math.max(
                           0,
                           Number(event.target.value) || 0,
                         );
-                        setSettingsForm((current) => ({
+                        setSettingsDraft((current) => ({
                           ...current,
                           timer: "90",
-                          ...(label === "Cluegiver timer"
+                          ...(field === "spymasterTimer"
                             ? { spymasterTimer: nextValue }
                             : { operativeTimer: nextValue }),
                         }));
                       }}
-                      className="mt-2 w-full rounded-xl bg-[#d7d7d7] px-3 py-2 text-right text-lg font-bold text-[#191919]"
+                      className="min-h-11 w-full rounded-xl bg-[#d7d7d7] px-3 pr-8 text-center text-lg font-bold tabular-nums text-[#191919] disabled:cursor-not-allowed"
                       aria-label={String(label)}
                     />
+                    <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-sm font-bold text-[#191919]">
+                      s
+                    </span>
                   </div>
-                ))}
-                <div className="col-span-2 rounded-[22px] bg-black px-3 py-3 text-white">
-                  <p className="text-sm font-semibold">
-                    Extra time for first clue
-                  </p>
+                </div>
+              ))}
+              <div
+                className={`col-span-2 rounded-[22px] bg-black px-3 py-3 text-white ${
+                  settingsDraft.timer === "none" ? "opacity-50" : ""
+                }`}
+              >
+                <p className="text-sm font-semibold">
+                  Extra time for first clue
+                </p>
+                <div className="relative mt-2">
                   <input
                     type="number"
                     min="0"
                     step="30"
-                    value={settingsForm.firstClueBonus}
+                    value={settingsDraft.firstClueBonus}
+                    disabled={settingsDraft.timer === "none"}
                     onChange={(event) =>
-                      setSettingsForm((current) => ({
+                      setSettingsDraft((current) => ({
                         ...current,
                         timer: "90",
                         firstClueBonus: Math.max(
@@ -633,82 +739,101 @@ export function LobbyPage({ roomCode, onLeave, onGameStart }: LobbyPageProps) {
                         ),
                       }))
                     }
-                    className="mt-2 w-full rounded-xl bg-[#d7d7d7] px-3 py-2 text-right text-lg font-bold text-[#191919]"
+                    className="min-h-11 w-full rounded-xl bg-[#d7d7d7] px-3 pr-8 text-center text-lg font-bold tabular-nums text-[#191919] disabled:cursor-not-allowed"
                     aria-label="Extra time for first clue"
                   />
+                  <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-sm font-bold text-[#191919]">
+                    s
+                  </span>
                 </div>
               </div>
-            ) : (
-              <div className="rounded-[22px] bg-black px-4 py-7 text-center text-white">
-                <div className="text-4xl">⏱</div>
-                <p className="mt-2 text-lg font-bold">No timer</p>
-              </div>
-            )}
+            </div>
             <div className="px-1">
               <input
                 type="range"
                 min="0"
                 max="3"
                 step="1"
+                className="h-10 min-h-10 w-full accent-[#2cc86c]"
                 value={
-                  settingsForm.timer === "none"
+                  settingsDraft.timer === "none"
                     ? 0
-                    : settingsForm.timer === "30"
+                    : settingsDraft.timer === "30"
                       ? 1
-                      : settingsForm.timer === "60"
+                      : settingsDraft.timer === "60"
                         ? 2
                         : 3
                 }
                 onChange={(event) => {
-                  const values = ["none", "30", "60", "90"] as const;
-                  const presets = [
-                    { spymasterTimer: 0, operativeTimer: 0, firstClueBonus: 0 },
-                    {
-                      spymasterTimer: 90,
-                      operativeTimer: 60,
-                      firstClueBonus: 60,
-                    },
-                    {
-                      spymasterTimer: 180,
-                      operativeTimer: 120,
-                      firstClueBonus: 120,
-                    },
-                  ];
                   const index = Number(event.target.value);
-                  setSettingsForm((current) => ({
-                    ...current,
-                    timer: values[index] ?? "90",
-                    ...(presets[index] ?? {}),
-                  }));
+                  setSettingsDraft((current) => {
+                    if (index === 0) {
+                      return {
+                        ...current,
+                        timer: "none",
+                        spymasterTimer: 0,
+                        operativeTimer: 0,
+                        firstClueBonus: 0,
+                      };
+                    }
+                    if (index === 1) {
+                      return {
+                        ...current,
+                        timer: "30",
+                        spymasterTimer: 90,
+                        operativeTimer: 60,
+                        firstClueBonus: 60,
+                      };
+                    }
+                    if (index === 2) {
+                      return {
+                        ...current,
+                        timer: "60",
+                        spymasterTimer: 180,
+                        operativeTimer: 120,
+                        firstClueBonus: 120,
+                      };
+                    }
+                    return {
+                      ...current,
+                      timer: "90",
+                      ...(current.timer === "none"
+                        ? {
+                            spymasterTimer: 180,
+                            operativeTimer: 120,
+                            firstClueBonus: 120,
+                          }
+                        : {}),
+                    };
+                  });
                 }}
-                className="h-2 w-full accent-[#2cc86c]"
                 aria-label="Timer preset"
               />
               <div className="mt-2 grid grid-cols-4 text-center text-xs font-black uppercase tracking-wide text-white/75">
                 <span
                   className={
-                    settingsForm.timer === "none" ? "text-[#2cc86c]" : ""
+                    settingsDraft.timer === "none" ? "text-[#2cc86c]" : ""
                   }
                 >
                   Off
                 </span>
                 <span
                   className={
-                    settingsForm.spymasterTimer === 90 ? "text-[#2cc86c]" : ""
+                    settingsDraft.timer === "30" ? "text-[#2cc86c]" : ""
                   }
                 >
                   Quick
                 </span>
                 <span
                   className={
-                    settingsForm.spymasterTimer === 180 ? "text-[#2cc86c]" : ""
+                    settingsDraft.timer === "60" ? "text-[#2cc86c]" : ""
                   }
                 >
                   Relaxed
                 </span>
                 <span
                   className={
-                    settingsForm.timer === "90" ? "text-[#2cc86c]" : ""
+                    settingsDraft.timer === "90" ? "text-[#2cc86c]" : ""
                   }
                 >
                   Custom
@@ -733,13 +858,13 @@ export function LobbyPage({ roomCode, onLeave, onGameStart }: LobbyPageProps) {
                     key={option.value}
                     type="button"
                     onClick={() =>
-                      setSettingsForm((current) => ({
+                      setSettingsDraft((current) => ({
                         ...current,
                         language: option.value as SettingsFormState["language"],
                       }))
                     }
-                    className={`rounded-2xl border px-4 py-3 text-left font-semibold ${
-                      settingsForm.language === option.value
+                    className={`min-h-11 rounded-2xl border px-4 py-3 text-left font-semibold ${
+                      settingsDraft.language === option.value
                         ? "border-[#2cc86c] bg-white/10 text-white"
                         : "border-white/10 bg-(--app-background) text-(--app-text)"
                     }`}
@@ -762,8 +887,13 @@ export function LobbyPage({ roomCode, onLeave, onGameStart }: LobbyPageProps) {
           <button
             type="button"
             onClick={handleSettingsSave}
-            disabled={hostActionPending || !isOwner}
-            className="flex-1 rounded-full bg-[#2cc86c] px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
+            disabled={
+              hostActionPending ||
+              !isOwner ||
+              !isSettingsDirty ||
+              hasInvalidCustomWordPack
+            }
+            className="min-h-11 flex-1 rounded-full bg-[#2cc86c] px-4 py-2 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:bg-white/15 disabled:text-white/45"
           >
             {hostActionPending ? "Saving..." : "Save Settings"}
           </button>
@@ -774,8 +904,10 @@ export function LobbyPage({ roomCode, onLeave, onGameStart }: LobbyPageProps) {
   }, [
     registerPopup,
     settingsPopupAction,
-    settingsForm,
+    settingsDraft,
     isOwner,
+    isSettingsDirty,
+    hasInvalidCustomWordPack,
     room,
     hostActionPending,
     handleSettingsSave,

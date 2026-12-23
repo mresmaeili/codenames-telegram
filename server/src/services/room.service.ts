@@ -322,11 +322,15 @@ function validateRoomSettings(settings: RoomSettings): void {
     throw new Error("Invalid word pack setting.");
   }
 
-  if (
-    settings.wordPack === "custom" &&
-    (!Array.isArray(settings.customWords) || settings.customWords.length < 25)
-  ) {
-    throw new Error("At least 25 custom words are required.");
+  if (settings.wordPack === "custom") {
+    const uniqueCustomWords = new Set(
+      (settings.customWords ?? [])
+        .map((word) => word.trim().toLowerCase())
+        .filter(Boolean),
+    );
+    if (uniqueCustomWords.size < 25) {
+      throw new Error("At least 25 unique custom words are required.");
+    }
   }
 }
 

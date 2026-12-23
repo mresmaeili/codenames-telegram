@@ -1,9 +1,7 @@
-import { useEffect, useRef } from "react";
 import type { CardColor } from "@/../shared/src/types/game";
 import type { Room } from "@/../shared/src/types/room";
 import type { GameTheme } from "@/../shared/src/types/theme";
 import { avatarUrlForPlayerInTheme } from "@/lib/avatar";
-import { speakRevealedWord } from "@/lib/sound";
 
 interface BoardCardProps {
   word: string;
@@ -61,14 +59,6 @@ export function BoardCard({
   revealAsset = null,
 }: BoardCardProps) {
   const isFlipped = Boolean(revealedColor);
-  const wasFlippedRef = useRef(isFlipped);
-  useEffect(() => {
-    if (!wasFlippedRef.current && isFlipped) {
-      speakRevealedWord(word, theme);
-    }
-    wasFlippedRef.current = isFlipped;
-  }, [isFlipped, theme, word]);
-
   const hiddenWord = hideWord && !showRevealedWord;
   const outerClasses: string[] = [
     "shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3),0_5px_10px_rgba(0,0,0,0.24)]",

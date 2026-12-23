@@ -47,6 +47,21 @@ const gameEffectSchema = new Schema<GameEffect>(
       enum: ["red", "blue", "neutral", "assassin"],
     },
     reason: { type: String },
+    soundCue: {
+      key: {
+        type: String,
+        enum: [
+          "red_win",
+          "blue_win",
+          "assassin",
+          "correct_guess",
+          "opponent_card",
+          "neutral_card",
+        ],
+        required: true,
+      },
+      team: { type: String, enum: ["red", "blue"] },
+    },
   },
   { _id: false },
 );

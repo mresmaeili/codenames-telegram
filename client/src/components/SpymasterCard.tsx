@@ -1,9 +1,7 @@
-import { useEffect, useRef } from "react";
 import type { CardColor } from "@/../shared/src/types/game";
 import type { Room } from "@/../shared/src/types/room";
 import type { GameTheme } from "@/../shared/src/types/theme";
 import { avatarUrlForPlayerInTheme } from "@/lib/avatar";
-import { speakRevealedWord } from "@/lib/sound";
 
 interface SpymasterCardProps {
   word: string;
@@ -68,13 +66,6 @@ export function SpymasterCard({
       : color === "red"
         ? "animate-stack-card-overlay-red"
         : "animate-character-reveal";
-  const wasRevealedRef = useRef(revealed);
-  useEffect(() => {
-    if (!wasRevealedRef.current && revealed) {
-      speakRevealedWord(word, theme);
-    }
-    wasRevealedRef.current = revealed;
-  }, [revealed, theme, word]);
   const card = (
     <div
       className={`game-card-surface game-card-theme-${theme ?? "classic"} relative flex aspect-square items-center justify-center rounded-[7px] border ${selected ? "game-card-spymaster-selected border-[#76f21b]" : tileStyle.tile} shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3),0_5px_10px_rgba(0,0,0,0.24)] transition duration-200 ease-out ${revealed ? "opacity-90 animate-reveal-card" : ""}`}

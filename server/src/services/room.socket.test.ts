@@ -800,6 +800,7 @@ test("rapid confirmation rebases after selection and active role changes update 
       seq: 4,
       type: "turn_switched",
       team: "blue",
+      soundCue: undefined,
     },
     roomId: room._id.toString(),
     turnId: "fast-turn",
@@ -911,15 +912,27 @@ test("rapid confirmation rebases after selection and active role changes update 
     assert.equal(game.eventSeq, 5);
     assert.equal(game.lastEffect?.type, "card_revealed");
     assert.equal(game.lastEffect?.seq, 5);
+    assert.deepEqual(game.lastEffect?.soundCue, {
+      key: "correct_guess",
+      team: "blue",
+    });
     assert.equal(gameWriteCount, 2);
 
     type ProjectedSnapshot = {
       eventSeq: number;
-      lastEffect?: { seq: number; type: string };
+      lastEffect?: {
+        seq: number;
+        type: string;
+        soundCue?: { key: string; team?: string };
+      };
       game: {
         role: string;
         eventSeq: number;
-        lastEffect?: { seq: number; type: string };
+        lastEffect?: {
+          seq: number;
+          type: string;
+          soundCue?: { key: string; team?: string };
+        };
         board: Array<{ color: string | null }>;
       };
       room: {
@@ -1002,6 +1015,11 @@ test("rapid confirmation rebases after selection and active role changes update 
       );
       assert.equal(snapshot.game.eventSeq, effectSequenceBeforeRoleChanges);
       assert.equal(snapshot.game.lastEffect?.type, "card_revealed");
+      assert.equal(
+        snapshot.game.lastEffect?.seq,
+        effectSequenceBeforeRoleChanges,
+        "role updates must not create another sound-bearing event",
+      );
     }
 
     const operativeSnapshot = targetedEmitted

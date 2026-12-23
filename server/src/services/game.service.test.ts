@@ -4,11 +4,65 @@ import assert from "node:assert/strict";
 import { buildGameBoard, buildGameView } from "./game.service.js";
 import { applyGameCompletion } from "./win-condition.service.js";
 import type { Card } from "../../../shared/src/types/game.js";
+import { createCardRevealEffect } from "../../../shared/src/utils/game-sound.js";
 import { DEFAULT_FARSI_WORDS } from "./word.service.js";
 import {
   PERSIAN_CHARACTER_POOL,
   characterForTeamSlot,
 } from "../../../shared/src/constants/characters.js";
+
+test("card reveal effects select one deterministic sound cue", () => {
+  const effect = createCardRevealEffect({
+    seq: 12,
+    actingTeam: "blue",
+    cardColor: "blue",
+  });
+  const opponentEffect = createCardRevealEffect({
+    seq: 13,
+    actingTeam: "blue",
+    cardColor: "red",
+  });
+  const neutralEffect = createCardRevealEffect({
+    seq: 14,
+    actingTeam: "red",
+    cardColor: "neutral",
+  });
+
+  assert.deepEqual(effect, {
+    seq: 12,
+    type: "card_revealed",
+    team: "blue",
+    cardColor: "blue",
+    soundCue: { key: "correct_guess", team: "blue" },
+  });
+  assert.deepEqual(opponentEffect.soundCue, {
+    key: "opponent_card",
+    team: "blue",
+  });
+  assert.deepEqual(neutralEffect.soundCue, {
+    key: "neutral_card",
+    team: "red",
+  });
+});
+
+test("terminal card reveals select only the winning cue, including assassin reveals", () => {
+  const effect = createCardRevealEffect({
+    seq: 15,
+    actingTeam: "red",
+    cardColor: "assassin",
+    winningTeam: "blue",
+    completionReason: "assassin-revealed",
+  });
+
+  assert.deepEqual(effect, {
+    seq: 15,
+    type: "game_finished",
+    team: "blue",
+    cardColor: "assassin",
+    reason: "assassin-revealed",
+    soundCue: { key: "blue_win" },
+  });
+});
 
 test("Persian character pool contains 8 red, 8 blue, and one special definition", () => {
   assert.equal(PERSIAN_CHARACTER_POOL.length, 17);

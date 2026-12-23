@@ -808,6 +808,24 @@ test("updateRoomSettings validates the room settings payload", async () => {
         }),
       /between 2 and 16/,
     );
+    await assert.rejects(
+      () =>
+        updateRoomSettings({
+          roomCode: "abc123",
+          ownerTelegramId: 1,
+          settings: {
+            maxPlayers: ROOM_MIN_PLAYERS,
+            allowSpectators: false,
+            privateRoom: true,
+            gameMode: "standard",
+            timer: "60",
+            language: "en",
+            wordPack: "custom",
+            customWords: Array.from({ length: 25 }, () => "duplicate"),
+          },
+        }),
+      /25 unique custom words/,
+    );
   } finally {
     roomRepository.findByCode = originalFindByCode;
     (
